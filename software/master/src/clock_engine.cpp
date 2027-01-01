@@ -201,7 +201,10 @@ void followTime(bool brake) {
 
     const uint32_t durationMs = settings::transitions().durationS * 1000;
     const int32_t  leftMs     = int32_t(minuteAt - millis());
-    const bool     changing   = leftMs <= int32_t(durationMs);
+    // Already on the way to the next minute: a shorter duration doesn't call the hands back.
+    const bool     underWay   = hasTarget && next.hour == targetHour && next.minute == targetMinute &&
+                                leftMs <= int32_t(settings::MAX_DURATION_S * 1000);
+    const bool     changing   = leftMs <= int32_t(durationMs) || underWay;
     const time_source::LocalTime& want = changing ? next : now;
 
     if (hasTarget && want.hour == targetHour && want.minute == targetMinute) {

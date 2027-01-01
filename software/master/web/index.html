@@ -240,10 +240,16 @@ function statusText() {
 
 // --- Wi-Fi ---
 
+// Only while its tab is open: for a search the clock's radio leaves its channel,
+// and every live view stutters.
+let scanning = false;
 async function scan() {
+  if ($("page-wifi").hidden) { scanning = false; return; }
+  scanning = true;
   try {
     const r = await (await fetch("/api/scan")).json();
     if (r.running) { setTimeout(scan, 1500); return; }
+    scanning = false;
     const list = $("network");
     list.replaceChildren(...r.networks.map(n => new Option(n.open ? `${n.ssid} (open)` : n.ssid, n.ssid)),
                          new Option("Other network …", OTHER));
@@ -440,6 +446,7 @@ function openTab(name) {
     $("tab-" + t).tabIndex = t === name ? 0 : -1;
   }
   $("live").classList.toggle("tap", name === "developer");
+  if (name === "wifi" && !scanning) scan();
 }
 TABS.forEach((t, i) => {
   $("tab-" + t).onclick = () => { history.replaceState(null, "", "#" + t); openTab(t); scrollTo(0, 0); note(""); };
@@ -569,7 +576,6 @@ $("live").onclick = event => {
 openTab(location.hash.slice(1));
 refresh();
 loadSettings();
-scan();
 checkLive();
 </script>
 </body>

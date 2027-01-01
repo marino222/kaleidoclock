@@ -86,7 +86,7 @@ bool valid(const Values& v) {
 }
 
 bool valid(const Transitions& t) {
-    return t.ticked != 0 && t.ticked < (1 << transitions::COUNT) && t.durationS >= 3 && t.durationS <= 20 &&
+    return t.ticked != 0 && t.ticked < (1 << transitions::COUNT) && t.durationS >= MIN_DURATION_S && t.durationS <= MAX_DURATION_S &&
            t.feel.speedUp <= 100 && t.feel.brake <= 100 && t.feel.ending <= mailbox::ENDING_BOUNCE;
 }
 

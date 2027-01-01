@@ -3,6 +3,8 @@
 #include <errno.h>
 #include <string.h>
 #include <Arduino.h>
+#include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <lwip/sockets.h>
 #include "clock_engine.h"
 #include "color.h"
@@ -39,6 +41,16 @@ Viewer   viewers[MAX_VIEWERS];
 Look     look       = {};
 uint32_t lastSendMs = 0;
 char     message[MAX_MESSAGE];
+
+// Sending has to wait while the radio can't: unsent messages would pile up in
+// the heap. During a search for networks that left only 1.7 KB on the classic
+// ESP32. The reserve covers bad reception too. Not ESP.getFreeHeap(): on the
+// classic ESP32 that counts memory the network can't use.
+constexpr uint32_t HEAP_RESERVE = 16 * 1024;
+
+bool mustPause() {
+    return WiFi.scanComplete() == WIFI_SCAN_RUNNING || heap_caps_get_free_size(MALLOC_CAP_8BIT) < HEAP_RESERVE;
+}
 
 // Hands over as much as fits into the send buffer of the connection, without
 // waiting. Returns how much that was. Closes the connection if the page is gone.
@@ -140,7 +152,8 @@ bool addViewer(NetworkClient client) {
         v.hasLook  = false;
         v.lastOkMs = millis();
         v.restLength = 0;
-        v.client.setNoDelay(true);   // small messages go out at once
+        // No setNoDelay(true): then every small message on its way occupies a
+        // packet of 1.5 KB, 28 KB in all when the radio stalls.
         static const char HEAD[] = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
                                    "Cache-Control: no-store\r\n\r\n";
         send(v, HEAD, sizeof(HEAD) - 1);
@@ -156,6 +169,10 @@ void poll() {
     bool anyOpen = false;
     for (const Viewer& v : viewers) anyOpen |= v.open;
     if (!anyOpen) return;
+    if (mustPause()) {
+        for (Viewer& v : viewers) v.lastOkMs = millis();   // not the page's fault
+        return;
+    }
 
     readLook();
     size_t length = writeLook();

@@ -15,7 +15,8 @@
 //
 // Sending never waits. If a page is too slow, it misses an update and gets the
 // next one. After 5 s without progress its connection is closed. Nothing is
-// sent while no page is open.
+// sent while no page is open, during a search for networks, and while memory is
+// short.
 
 namespace replica {
 

@@ -80,9 +80,10 @@ DigitStyle digitStyle();
 struct Transitions {
     uint8_t       ticked;       // bit n = transitions::Transition n. Several: a random one each
                                 // time. Only one: always this one
-    uint8_t       durationS;    // 3..20 s, for the whole change
+    uint8_t       durationS;    // MIN..MAX_DURATION_S, for the whole change
     mailbox::Feel feel;
 };
+constexpr uint8_t     MIN_DURATION_S = 3, MAX_DURATION_S = 20;
 constexpr Transitions DEFAULT_TRANSITIONS = {(1 << transitions::COUNT) - 1, 8,
                                              {50, 50, mailbox::ENDING_SMOOTH}};
 Result             setTransitions(const Transitions& transitions);
