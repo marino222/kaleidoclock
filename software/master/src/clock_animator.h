@@ -34,4 +34,7 @@ void step(int64_t nowUs);
 // their hands are already right.
 void toFrame(const grid_map::Map& map, protocol::GlobalClockUpdate& out);
 
+// The same by grid index, for the replica (mailbox::setShown).
+void toShown(mailbox::Shown& out);
+
 }  // namespace clock_animator

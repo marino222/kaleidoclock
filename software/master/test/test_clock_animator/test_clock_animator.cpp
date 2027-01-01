@@ -72,6 +72,25 @@ void test_late_motion() {
     TEST_ASSERT_EQUAL(900, at(2300).angle1DeciDeg);
 }
 
+// The replica gets the angles by grid position, the bus by address.
+void test_shown_by_grid_position() {
+    at(0);
+    memset(&motion, 0, sizeof(motion));
+    motion.hands[5][0].segments[0] = {mailbox::SEGMENT_TO_ANGLE, mailbox::CURVE_LINEAR,
+                                      mailbox::DIRECTION_SHORTEST, 0, 90, 0, 0};
+    clock_animator::setMotion(motion, 0);
+    clock_animator::step(1000000);
+    grid_map::Map map{};
+    map.nodeCount      = 1;
+    map.gridIndexOf[0] = 5;
+    clock_animator::toFrame(map, out);
+    mailbox::Shown shown;
+    clock_animator::toShown(shown);
+    TEST_ASSERT_EQUAL(900, out.nodes[0].angle1DeciDeg);
+    TEST_ASSERT_EQUAL(900, shown.nodes[5].angle1DeciDeg);
+    TEST_ASSERT_EQUAL(0, shown.nodes[0].angle1DeciDeg);
+}
+
 }  // namespace
 
 void setUp() { clock_animator::begin(); }
@@ -83,5 +102,6 @@ int main() {
     RUN_TEST(test_fade_runs_with_the_movement);
     RUN_TEST(test_new_motion_starts_from_current_level);
     RUN_TEST(test_late_motion);
+    RUN_TEST(test_shown_by_grid_position);
     return UNITY_END();
 }

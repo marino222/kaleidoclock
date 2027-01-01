@@ -21,6 +21,8 @@
   button.main { background: var(--accent); border-color: var(--accent); color: #15171b; font-weight: 600; }
   button:disabled { opacity: .5; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #live { display: block; width: 100%; margin-bottom: 1rem; }
+  #live.old { opacity: .35; }
   .check { display: flex; gap: .5rem; align-items: center; }
   .check input { width: 1.2rem; min-height: 1.2rem; }
   [hidden] { display: none !important; }
@@ -28,6 +30,8 @@
 </head>
 <body>
 <h1>Kaleidoclock</h1>
+<canvas id="live" class="old" role="img" aria-label="Live view of all dials" hidden></canvas>
+<p id="liveNote" class="muted" hidden></p>
 <div id="time">--:--:--</div>
 <p id="status" role="status">Connecting to the clock …</p>
 
@@ -163,8 +167,138 @@ $("zone").onchange = async () => {
   catch { $("zoneNote").textContent = "Not saved. Try again."; }
 };
 
+// --- Live replica: /api/live sends where the hands are, ~20 times per second
+//     (replica.h). Between two messages the page moves them on by itself, so
+//     the picture is as smooth as the displays.
+
+const DIAL = 240;            // everything below is in pixels of one display
+const STEP_MS = 60;          // the way from one message to the next, a bit more than their distance
+const SILENCE_MS = 7000;     // no message for this long: connect again. Longer than the 5 s
+                             // the clock's web server may wait for another connection
+
+let live = null;             // the open connection
+let liveHeard = 0;           // when the last message came, or the connection was opened
+let look = null;             // grid size, colors and sizes of the hands
+let from = [], to = [];      // per dial: {a: [3 angles], l: [2 levels]}, or null = no clock there
+let stepStart = 0;
+let drawing = false;         // a frame is already requested
+
+function openLive() {
+  live = new EventSource("/api/live");
+  liveHeard = performance.now();
+  live.addEventListener("look", e => { look = JSON.parse(e.data); from = to = []; });
+  live.addEventListener("hands", e => takeHands(e.data));
+  live.onerror = () => {
+    $("live").className = "old";
+    if (live?.readyState !== EventSource.CLOSED) return;
+    $("liveNote").textContent = "No live view. The clock serves two open pages at most.";
+    $("liveNote").hidden = false;
+  };
+}
+
+function closeLive() {
+  live?.close();
+  live = null;
+  $("live").className = "old";
+}
+
+// A hidden page gives its place to others. The browser's own reconnect is not
+// enough: after a restart of the clock it can hang for minutes.
+function checkLive() {
+  if (live && (document.hidden || performance.now() - liveHeard > SILENCE_MS)) closeLive();
+  if (!live && !document.hidden) openLive();
+}
+document.addEventListener("visibilitychange", checkLive);
+setInterval(checkLive, 1000);
+
+// 13 hex digits per dial: 3 angles in tenths of a degree, 2 levels (replica.cpp).
+function takeHands(text) {
+  liveHeard = performance.now();
+  if (!look) return;
+  const next = text.match(/.{13}/g).map(d => d[0] === "-" ? null : {
+    a: [0, 3, 6].map(i => parseInt(d.slice(i, i + 3), 16) / 10),
+    l: [9, 11].map(i => parseInt(d.slice(i, i + 2), 16)) });
+  from = to.length === next.length ? between(progress()) : next;
+  to = next;
+  stepStart = performance.now();
+  $("live").hidden = false;
+  $("live").className = "";
+  $("liveNote").hidden = true;
+  requestDraw();
+}
+
+const progress = () => Math.min(1, (performance.now() - stepStart) / STEP_MS);
+
+// Degrees from one angle to another the shortest way, -180..180.
+const turn = (from, to) => ((to - from) % 360 + 540) % 360 - 180;
+
+// The dials at p (0..1) between the last two messages.
+const between = p => to.map((t, i) => {
+  const f = from[i];
+  if (!t || !f) return t;
+  return { a: t.a.map((end, k) => f.a[k] + turn(f.a[k], end) * p),
+           l: t.l.map((end, k) => f.l[k] + (end - f.l[k]) * p) };
+});
+
+function requestDraw() {
+  if (drawing) return;
+  drawing = true;
+  requestAnimationFrame(drawLive);
+}
+
+// The hand's color mixed with the background, as the displays do it.
+function mix(back, color, level) {
+  const part = i => {
+    const b = parseInt(back.slice(i, i + 2), 16), c = parseInt(color.slice(i, i + 2), 16);
+    return Math.round(b + (c - b) * level / 255);
+  };
+  return `rgb(${part(1)} ${part(3)} ${part(5)})`;
+}
+
+function drawLive() {
+  drawing = false;
+  const canvas = $("live"), g = canvas.getContext("2d");
+  const width = Math.round(canvas.clientWidth * devicePixelRatio);
+  const scale = width / (look.width * DIAL);
+  const height = Math.round(look.height * DIAL * scale);
+  if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, width, height);
+  const p = progress();
+  between(p).forEach((dial, i) => {
+    g.setTransform(scale, 0, 0, scale, (i % look.width + .5) * DIAL * scale,
+                   (Math.floor(i / look.width) + .5) * DIAL * scale);
+    drawDial(g, dial);
+  });
+  if (p < 1) requestDraw();
+}
+
+function drawDial(g, dial) {
+  g.beginPath();
+  g.arc(0, 0, DIAL / 2 - 4, 0, 2 * Math.PI);
+  g.fillStyle = look.back;
+  g.fill();
+  if (!dial) {               // a widget or the diagnostic screen: only marked
+    g.lineWidth = 8; g.strokeStyle = "#3a3d44"; g.stroke();
+    return;
+  }
+  g.lineCap = "round";
+  for (const [hand, like, level] of [[2, 0, dial.l[1]], [0, 0, dial.l[0]], [1, 1, dial.l[0]]]) {
+    if (level < 1) continue;  // the order of the slave: hand 3 lies at the bottom
+    const length = look.lengths[like] / 100 * DIAL / 2, rad = dial.a[hand] * Math.PI / 180;
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.lineTo(Math.sin(rad) * length, -Math.cos(rad) * length);
+    g.lineWidth = look.widths[like];
+    g.strokeStyle = mix(look.back, look.colors[like], level);
+    g.stroke();
+  }
+}
+addEventListener("resize", () => { if (look && to.length) requestDraw(); });
+
 refresh();
 scan();
+checkLive();
 </script>
 </body>
 </html>

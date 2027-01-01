@@ -3,7 +3,8 @@
 #include <bitset>
 #include "protocol.h"
 
-// Hand-over between the cores, one way: core 0 decides, core 1 sends.
+// Hand-over between the cores: core 0 decides, core 1 sends. Only the finished
+// angles go back, for the replica in the web UI (Shown).
 //
 // Holds the current state, not messages. Core 0 writes with set...().
 // Core 1 calls take() once per frame and copies only what changed.
@@ -11,8 +12,8 @@
 // causes no frame on the bus. The motion is the exception (see setMotion).
 //
 // Nodes are named by their grid position (x, y), never by their address.
-// grid_map translates on core 1. The angles never pass the mailbox: core 0
-// writes the motion, clock_animator on core 1 computes the angles from it.
+// grid_map translates on core 1. Core 0 never writes angles: it writes the
+// motion, and clock_animator on core 1 computes the angles from it.
 
 namespace mailbox {
 
@@ -185,7 +186,21 @@ void setWidgetInit(GridPos pos, const protocol::WidgetInitData& init);  // also 
 void setElementContent(GridPos pos, uint8_t elementId, const uint8_t* data, uint8_t len);
 void setDiagMode(GridPos pos, uint8_t mode);
 
+// The other direction, for the replica in the web UI: where the hands were in
+// the last frame, by grid index.
+struct Shown {
+    protocol::ClockNodeData nodes[MAX_GRID];
+};
+void getShown(Shown& out);
+
+// Also for the replica: the nodes that show a widget or the diagnostic screen.
+// Bit = gridIndex().
+std::bitset<MAX_GRID> notShowingClock();
+
 // --- Core 1 ---
+
+// Once per frame, after the animator. Holds the lock for a few µs.
+void setShown(const Shown& shown);
 
 // Copies only the changed parts into `copy`, which core 1 keeps from frame to
 // frame, and clears the change marks. Holds the lock for a few µs, up to

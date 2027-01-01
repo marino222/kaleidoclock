@@ -182,6 +182,8 @@ void begin() {
     writeLook();
 }
 
+const protocol::ClockInitData& look() { return LOOK; }
+
 void poll() {
     const bool resized = readGridSize();
     if (resized) {

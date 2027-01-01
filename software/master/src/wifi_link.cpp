@@ -115,6 +115,7 @@ void begin() {
     WiFi.persistent(false);         // the library would store the network a second time
     WiFi.setHostname(HOST_NAME);    // before mode()
     WiFi.mode(WIFI_STA);
+    WiFi.setSleep(false);           // power saving delays every answer by ~70 ms
     WiFi.setAutoReconnect(false);   // poll() does it
     if (ownPassword[0] == '\0') makeOwnPassword();
     if (network[0] != '\0') attempt();

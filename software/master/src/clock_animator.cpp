@@ -137,6 +137,17 @@ void stepLevels(Levels& l, const mailbox::Fade& f, int32_t delayMs, int64_t nowU
     l.level3  = l.from3  + (f.level3  - l.from3)  * p;
 }
 
+// What the dial at grid index `i` shows now.
+protocol::ClockNodeData nodeData(uint8_t i) {
+    protocol::ClockNodeData n;
+    n.angle1DeciDeg = uint16_t(lroundf(hands[i][0].angle * 10)) % 3600;
+    n.angle2DeciDeg = uint16_t(lroundf(hands[i][1].angle * 10)) % 3600;
+    n.angle3DeciDeg = uint16_t(lroundf(hands[i][2].angle * 10)) % 3600;
+    n.level12       = uint8_t(lroundf(levels[i].level12));
+    n.level3        = uint8_t(lroundf(levels[i].level3));
+    return n;
+}
+
 }  // namespace
 
 void begin() {
@@ -183,15 +194,11 @@ void step(int64_t nowUs) {
 
 void toFrame(const grid_map::Map& map, protocol::GlobalClockUpdate& out) {
     memset(&out, 0, sizeof(out));
-    for (uint8_t a = 0; a < map.nodeCount; a++) {
-        const Hand*   node = hands[map.gridIndexOf[a]];
-        const Levels& l    = levels[map.gridIndexOf[a]];
-        out.nodes[a].angle1DeciDeg = uint16_t(lroundf(node[0].angle * 10)) % 3600;
-        out.nodes[a].angle2DeciDeg = uint16_t(lroundf(node[1].angle * 10)) % 3600;
-        out.nodes[a].angle3DeciDeg = uint16_t(lroundf(node[2].angle * 10)) % 3600;
-        out.nodes[a].level12       = uint8_t(lroundf(l.level12));
-        out.nodes[a].level3        = uint8_t(lroundf(l.level3));
-    }
+    for (uint8_t a = 0; a < map.nodeCount; a++) out.nodes[a] = nodeData(map.gridIndexOf[a]);
+}
+
+void toShown(mailbox::Shown& out) {
+    for (uint8_t i = 0; i < mailbox::MAX_GRID; i++) out.nodes[i] = nodeData(i);
 }
 
 }  // namespace clock_animator

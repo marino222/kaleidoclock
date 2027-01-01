@@ -12,6 +12,7 @@
 //   GET  /api/scan    networks in range. Starts a scan, the page asks again
 //   POST /api/wifi    ssid, password -> wifi_link::join()
 //   POST /api/forget  -> wifi_link::forget()
+//   GET  /api/live    the live replica: an open connection -> replica
 //   POST /api/zone    POSIX TZ line -> settings::setTimeZone()
 //   POST /api/update  a new master firmware -> master_update. Not from the page:
 //                     sent by PlatformIO, with the clock's password (X-Password)

@@ -22,7 +22,7 @@ The master decides, the slaves draw. The work is split across the two cores:
 - **Core 0 decides** and talks to the outside: USB, Wi-Fi and the web UI. It stores the settings in NVS (the ESP32's key-value store in flash).
 - **Core 1 sends**, every 16.7 ms. It computes the hand angles for this moment and puts them on the bus. It never waits for core 0.
 
-They meet in the mailbox. Like on the slave, it holds state, not messages: the settings, the current motion, and per node the mode, the widget and the diagnostic mode. Core 1 copies it when it changed.
+They meet in the mailbox. Like on the slave, it holds state, not messages: the settings, the current motion, and per node the mode, the widget and the diagnostic mode. Core 1 copies it when it changed. One thing goes the other way: after every frame, core 1 leaves the finished angles there for the replica in the web page.
 
 **Grid position and address.** Every node has two numbers. Above the mailbox a node is named by its **grid position** (x, y): x from the left, y from the top. Below the mailbox it is named by its **address** n: its slot in the protocol, the number its diagnostic screen shows. `grid_map` on core 1 is the only translator. A node is never named by a bare number.
 
@@ -31,6 +31,7 @@ flowchart LR
   subgraph core0 [Core 0: decide, nodes by grid position]
     usb_cmd
     web_ui
+    replica
     master_update
     wifi_link
     time_source
@@ -54,6 +55,8 @@ flowchart LR
   Router([Router]) <--> wifi_link
   usb_cmd --> wifi_link
   web_ui --> wifi_link
+  web_ui -- open connection --> replica
+  replica -- live angles --> Browser
   web_ui -- firmware --> master_update
   master_update --> FLASH([unused firmware slot])
   usb_cmd --> settings
@@ -77,6 +80,8 @@ flowchart LR
   mailbox -- state by grid position --> grid_map
   mailbox -- layout --> addr_tx
   clock_animator -- angles by grid position --> grid_map
+  clock_animator -- finished angles --> mailbox
+  mailbox -- finished angles --> replica
   grid_map -- angles by address --> bus_tx
   grid_map -- state by address --> scheduler
   scheduler -- inits, widgets, diagnostic, display --> bus_tx
@@ -97,9 +102,11 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `main.cpp` | Startup, the control task on core 0 and the loop on core 1. Only connects the modules | both | ✅ |
 | `include/board.h` | Pins per board (`esp32s3`, `esp32dev`) | – | ✅ |
 | `usb_cmd` | Text commands over USB → `settings`, `clock_engine`, `widget_engine`. Receives the update image | 0 | ✅ |
-| `web_ui` | Serves the web page. So far: Wi-Fi setup and time zone. Later the same as `usb_cmd`, with the same functions | 0 | ✅ |
+| `web_ui` | Serves the web page. So far: live replica, Wi-Fi setup and time zone. Later the same as `usb_cmd`, with the same functions | 0 | ✅ |
+| `replica` | Sends the finished angles to every open web page (at most two), 20 times per second. The page draws the whole clock from them, live | 0 | ✅ |
 | `master_update` | Writes a new master firmware into the unused firmware slot and switches to it | 0 | ✅ |
 | `web/` | The page (`index.html`) and the time zone table (`zones.js`), built into the firmware | – | ✅ |
+| `tools/gzip_web.py` | Compresses `web/` before every build | – | ✅ |
 | `tools/gen_zones.py` | Generates `zones.js` from the time zone data of a Linux PC | – | ✅ |
 | `wifi_link` | Joins the home network. Opens its own access point for the setup if that fails. Keeps the passwords | 0 | ✅ |
 | `time_source` | Sets the system clock via NTP, with the time zone | 0 | ✅ |

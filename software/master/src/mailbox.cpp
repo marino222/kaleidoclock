@@ -9,6 +9,7 @@ namespace {
 
 State   shared;    // written by core 0, copied by core 1. Only touched under `lock`
 Changes pending;   // what changed since the last take(). Only touched under `lock`
+Shown   shownNow;  // written by core 1, copied by core 0. Only touched under `lock`
 
 // A spinlock: a core that finds it taken waits in a loop instead of sleeping,
 // so core 1 never misses a frame. Every block under it is a few µs at most.
@@ -118,6 +119,26 @@ void setDiagMode(GridPos pos, uint8_t mode) {
     const int i = indexOf(pos);
     if (i < 0) return;
     if (store(shared.grid[i].diagMode, mode)) pending.nodes.set(i);
+}
+
+void getShown(Shown& out) {
+    Guard g;
+    out = shownNow;
+}
+
+std::bitset<MAX_GRID> notShowingClock() {
+    std::bitset<MAX_GRID> nodes;
+    Guard g;
+    for (uint8_t i = 0; i < MAX_GRID; i++) {
+        const Node& n = shared.grid[i];
+        nodes[i] = n.mode != MODE_CLOCK || n.diagMode != protocol::DIAG_NORMAL;
+    }
+    return nodes;
+}
+
+void setShown(const Shown& shown) {
+    Guard g;
+    shownNow = shown;
 }
 
 Changes take(State& copy) {

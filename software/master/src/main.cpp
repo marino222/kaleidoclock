@@ -14,6 +14,7 @@
 #include "grid_map.h"
 #include "mailbox.h"
 #include "notice.h"
+#include "replica.h"
 #include "scheduler.h"
 #include "settings.h"
 #include "time_source.h"
@@ -32,6 +33,7 @@ constexpr uint32_t FRAME_US = 16667;   // 60 Hz
 mailbox::State*             frame = nullptr;
 grid_map::Map               gridMap;   // rebuilt when the settings change
 protocol::GlobalClockUpdate update;
+mailbox::Shown              shown;     // the same angles by grid position, for the replica
 uint32_t                    nextFrameUs = 0;
 
 // Core 0. Everything that decides or talks to the outside.
@@ -43,6 +45,7 @@ void controlTask(void*) {
         time_source::poll();
         notice::poll();
         web_ui::poll();
+        replica::poll();
         vTaskDelay(1);   // 1 ms: lets core 0's idle task run, or its watchdog fires
     }
 }
@@ -96,6 +99,8 @@ void loop() {
     clock_animator::step(now);
     clock_animator::toFrame(gridMap, update);
     bus_tx::sendClockUpdate(update);                  // first and on time
+    clock_animator::toShown(shown);
+    mailbox::setShown(shown);
     scheduler::fill(changes, *frame, gridMap, nowMs, bus_tx::send);
     addr_tx::tick(frame->settings, nowMs);
 }

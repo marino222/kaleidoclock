@@ -6,13 +6,16 @@
 #include <WebServer.h>
 #include <WiFi.h>
 #include "master_update.h"
+#include "replica.h"
 #include "settings.h"
 #include "time_source.h"
 #include "wifi_link.h"
 
-// The files in web/, built into the firmware (platformio.ini, embed_txtfiles).
-extern const char INDEX_HTML[] asm("_binary_web_index_html_start");
-extern const char ZONES_JS[]   asm("_binary_web_zones_js_start");
+// The files in web/, compressed and built into the firmware (tools/gzip_web.py).
+extern const char INDEX_HTML[]     asm("_binary__pio_web_index_html_gz_start");
+extern const char INDEX_HTML_END[] asm("_binary__pio_web_index_html_gz_end");
+extern const char ZONES_JS[]       asm("_binary__pio_web_zones_js_gz_start");
+extern const char ZONES_JS_END[]   asm("_binary__pio_web_zones_js_gz_end");
 
 namespace web_ui {
 
@@ -57,14 +60,14 @@ void sendJson(const String& json) {
 
 // --- GET ---
 
-void getPage() {
+void sendFile(const char* type, const char* start, const char* end) {
     server.sendHeader("Cache-Control", "no-store");   // a new firmware may have a new page
-    server.send_P(200, "text/html; charset=utf-8", INDEX_HTML);
+    server.sendHeader("Content-Encoding", "gzip");
+    server.send_P(200, type, start, end - start);
 }
 
-void getZones() {
-    server.send_P(200, "text/javascript; charset=utf-8", ZONES_JS);
-}
+void getPage()  { sendFile("text/html; charset=utf-8", INDEX_HTML, INDEX_HTML_END); }
+void getZones() { sendFile("text/javascript; charset=utf-8", ZONES_JS, ZONES_JS_END); }
 
 const char* stateName() {
     switch (wifi_link::state()) {
@@ -91,6 +94,11 @@ void getState() {
         json += ",\"time\":null";
     }
     sendJson(json + "}");
+}
+
+void getLive() {
+    if (replica::addViewer(server.client())) return;   // replica answers and keeps the connection
+    server.send(503, "text/plain", "too many pages are open\n");
 }
 
 // True if an earlier, stronger entry has the same name: several routers can
@@ -221,6 +229,7 @@ void begin() {
     server.on("/zones.js", HTTP_GET, getZones);
     server.on("/api/state", HTTP_GET, getState);
     server.on("/api/scan", HTTP_GET, getScan);
+    server.on("/api/live", HTTP_GET, getLive);
     server.on("/api/wifi", HTTP_POST, postWifi);
     server.on("/api/forget", HTTP_POST, postForget);
     server.on("/api/zone", HTTP_POST, postZone);

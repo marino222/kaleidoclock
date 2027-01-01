@@ -20,6 +20,10 @@ namespace clock_engine {
 // Called once by main.cpp, after settings::begin().
 void begin();
 
+// The look every node gets: colors, lengths and widths of the hands. Hand 3
+// looks like hand 1.
+const protocol::ClockInitData& look();
+
 // Called in the control task loop. Notices a change of the grid size and then
 // writes the look to every node again and restarts the current motion.
 // Shows the time: prepares the next minute change, and turns the hands straight
