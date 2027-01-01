@@ -11,7 +11,8 @@
 //
 // The image lives in 4 KB blocks on the heap: the heap rarely has one free
 // piece for a whole image, but many 4 KB ones. With PSRAM (ESP32-S3) there is
-// room for any image the slave accepts. Without it (classic ESP32) ~150 KB fit.
+// room for any image the slave accepts. Without it (classic ESP32) Wi-Fi leaves
+// room for ~50 KB, less than any slave image: prepare() returns ERR_MEMORY.
 
 namespace update_tx {
 

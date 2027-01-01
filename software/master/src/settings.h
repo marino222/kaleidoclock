@@ -48,6 +48,17 @@ Result setRepeat(uint8_t seconds);
 // The current values, for `info`.
 const Values& get();
 
+// Time zone as a POSIX TZ line with the summer time rules. Default: Zurich.
+// Stored under its own NVS key, not in Values: if Values changes its size, the
+// stored block no longer matches and every setting falls back to DEFAULTS.
+// Not for core 1, so it is not in the mailbox. ERR_RANGE if it is empty, longer
+// than MAX_TIME_ZONE or contains a space. Other mistakes are not noticed: the
+// ESP32 then uses UTC.
+constexpr uint8_t MAX_TIME_ZONE = 47;
+constexpr const char* DEFAULT_TIME_ZONE = "CET-1CEST,M3.5.0,M10.5.0/3";
+Result setTimeZone(const char* posixTz);
+const char* timeZone();
+
 // True if `pos` lies on the current grid. For the commands that name a node.
 bool onGrid(mailbox::GridPos pos);
 

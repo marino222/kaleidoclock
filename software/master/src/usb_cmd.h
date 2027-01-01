@@ -37,6 +37,12 @@
 //                           Then "crc ok", "round 1/3" .. "round 3/3",
 //                           "install", "done". Errors: "error size",
 //                           "error memory", "error crc".
+// Wi-Fi. The quotes are needed: names and passwords may contain spaces.
+//   wifi "name" "password"  joins this network. Open network: ""
+//                           A " inside one of them works only on the setup page
+//   forget                  erases it and opens the access point
+//   zone CET-1CEST,M3.5.0,M10.5.0/3   time zone as a POSIX TZ line
+//
 // From "ready" to "done" every other command gets "busy". The clock keeps
 // running during the upload and stops for the rounds, the install and the wait.
 

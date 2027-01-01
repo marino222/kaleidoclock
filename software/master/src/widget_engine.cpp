@@ -9,7 +9,12 @@ namespace {
 
 constexpr uint16_t WHITE  = 0xFFFF;   // RGB565
 constexpr uint16_t BLACK  = 0x0000;
+constexpr uint16_t GREY   = 0x9CD3;
 constexpr uint8_t  CENTRE = 120;      // middle of the 240 x 240 display, after rotation
+
+// titled: the value stays near the middle, where the round display is widest.
+constexpr uint8_t TITLE_Y = 88;
+constexpr uint8_t VALUE_Y = 125;
 
 // Characters, not bytes: a UTF-8 continuation byte (10xxxxxx) belongs to the
 // character before it. "22°C" is 5 bytes but 4 characters.
@@ -29,21 +34,42 @@ uint8_t fontFor(size_t chars) {
     return protocol::FONT_SMALL;
 }
 
+protocol::WidgetElement centred(uint8_t y, uint16_t color, uint8_t font) {
+    return {protocol::ELEMENT_TEXT, CENTRE, y, color, {font, protocol::ALIGN_MIDDLE_CENTER}};
+}
+
+void setContent(mailbox::GridPos pos, uint8_t element, const char* text) {
+    mailbox::setElementContent(pos, element, reinterpret_cast<const uint8_t*>(text), uint8_t(strlen(text)));
+}
+
 }  // namespace
 
 bool text(mailbox::GridPos pos, const char* text) {
-    const size_t len = strlen(text);
-    if (!settings::onGrid(pos) || len > protocol::MAX_WIDGET_DATA) return false;
+    if (!settings::onGrid(pos) || strlen(text) > protocol::MAX_WIDGET_DATA) return false;
 
     // The form. The same form as before keeps the slave's screen: only the
     // content below changes. A new font class is a new form: full redraw.
     protocol::WidgetInitData init{};
     init.bgColor      = BLACK;
     init.elementCount = 1;
-    init.elements[0]  = {protocol::ELEMENT_TEXT, CENTRE, CENTRE, WHITE,
-                         {fontFor(charCount(text)), protocol::ALIGN_MIDDLE_CENTER}};
+    init.elements[0]  = centred(CENTRE, WHITE, fontFor(charCount(text)));
     mailbox::setWidgetInit(pos, init);
-    mailbox::setElementContent(pos, 0, reinterpret_cast<const uint8_t*>(text), uint8_t(len));
+    setContent(pos, 0, text);
+    return true;
+}
+
+bool titled(mailbox::GridPos pos, const char* title, const char* value) {
+    if (!settings::onGrid(pos) || strlen(title) > protocol::MAX_WIDGET_DATA ||
+        strlen(value) > protocol::MAX_WIDGET_DATA) return false;
+
+    protocol::WidgetInitData init{};
+    init.bgColor      = BLACK;
+    init.elementCount = 2;
+    init.elements[0]  = centred(TITLE_Y, GREY, protocol::FONT_SMALL);
+    init.elements[1]  = centred(VALUE_Y, WHITE, protocol::FONT_MEDIUM);
+    mailbox::setWidgetInit(pos, init);
+    setContent(pos, 0, title);
+    setContent(pos, 1, value);
     return true;
 }
 

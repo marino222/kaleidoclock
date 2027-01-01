@@ -3,10 +3,13 @@
 #include <Arduino.h>
 #include <stdlib.h>
 #include <string.h>
+#include <esp_log.h>
 #include "clock_engine.h"
 #include "settings.h"
+#include "time_source.h"
 #include "widget_engine.h"
 #include "update_tx.h"
+#include "wifi_link.h"
 
 namespace usb_cmd {
 
@@ -187,6 +190,63 @@ void cmdClock() {
     replyOk(clock_engine::clockAt(pos));
 }
 
+// Reads one "quoted" word and moves *text behind it. Names and passwords may
+// contain spaces. nullptr if there is no such word.
+char* quoted(char** text) {
+    if (*text == nullptr) return nullptr;
+    char* start = strchr(*text, '"');
+    if (start == nullptr) return nullptr;
+    char* end = strchr(++start, '"');
+    if (end == nullptr) return nullptr;
+    *end  = '\0';
+    *text = end + 1;
+    return start;
+}
+
+// wifi "name" "password". An open network: "".
+void cmdWifi() {
+    char*       rest     = strtok(nullptr, "");
+    const char* ssid     = quoted(&rest);
+    const char* password = quoted(&rest);
+    if (ssid == nullptr || password == nullptr) { Serial.println("error syntax"); return; }
+    replyOk(wifi_link::join(ssid, password));
+}
+
+void cmdForget() {
+    wifi_link::forget();
+    Serial.println("ok");
+}
+
+// "wifi connected <name> <address>", without any password.
+void printWifi() {
+    Serial.print(" | wifi ");
+    switch (wifi_link::state()) {
+        case wifi_link::STATE_CONNECTED:  Serial.print("connected");  break;
+        case wifi_link::STATE_CONNECTING: Serial.print("connecting"); break;
+        case wifi_link::STATE_AP:         Serial.print("setup");      break;
+    }
+    if (wifi_link::ssid()[0] != '\0')    Serial.printf(" \"%s\"", wifi_link::ssid());
+    if (wifi_link::address()[0] != '\0') Serial.printf(" %s", wifi_link::address());
+}
+
+// zone <POSIX TZ line>
+void cmdZone() {
+    const char* tz = next();
+    if (tz == nullptr || next() != nullptr) { Serial.println("error syntax"); return; }
+    reply(settings::setTimeZone(tz));
+}
+
+// The local time and how old the last NTP answer is.
+void printTime() {
+    Serial.printf(" | zone %s | time ", settings::timeZone());
+    time_source::LocalTime t;
+    if (!time_source::now(&t)) { Serial.print("unknown"); return; }
+    Serial.printf("%04u-%02u-%02u %02u:%02u:%02u", t.year, t.month, t.day, t.hour, t.minute, t.second);
+    const uint32_t age = time_source::secondsSinceSync();
+    if (age == 0xFFFFFFFF) Serial.print(", no answer yet");
+    else                   Serial.printf(", synced %lu s ago", (unsigned long)age);
+}
+
 // "u <size> <crc>": reserves the image and switches poll() to raw bytes.
 void cmdUpdate() {
     char* end;
@@ -265,11 +325,14 @@ void cmdInfo() {
         Serial.print(' ');
         Serial.print(v.rowLengths[i]);
     }
-    Serial.printf(" | orient %s %s %s | rotation %u | brightness %u | repeat %u\n",
+    Serial.printf(" | orient %s %s %s | rotation %u | brightness %u | repeat %u",
                   v.orientation.rowsVertical ? "v" : "h",
                   v.orientation.row0Last ? "last" : "first",
                   v.orientation.pos0Last ? "last" : "first",
                   v.rotation, v.brightnessPct, v.repeatS);
+    printWifi();
+    printTime();
+    Serial.println();
 }
 
 void runLine(char* text) {
@@ -288,6 +351,9 @@ void runLine(char* text) {
     else if (strcmp(cmd, "diag") == 0)       cmdDiag();
     else if (strcmp(cmd, "text") == 0)       cmdText();
     else if (strcmp(cmd, "clock") == 0)      cmdClock();
+    else if (strcmp(cmd, "wifi") == 0)       cmdWifi();
+    else if (strcmp(cmd, "forget") == 0)     cmdForget();
+    else if (strcmp(cmd, "zone") == 0)       cmdZone();
     else if (strcmp(cmd, "u") == 0)          cmdUpdate();
     else                                     Serial.println("error unknown command");
 }
@@ -298,6 +364,7 @@ void begin() {
     // The default receive buffer (256 B) holds 22 ms of the image at 115200.
     // poll() reads every 1 ms, so it is enough: the RAM goes to the image.
     Serial.begin(115200);
+    esp_log_level_set("*", ESP_LOG_NONE);   // libraries log to the same port: one reply line per command
 }
 
 void poll() {

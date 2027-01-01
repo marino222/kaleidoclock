@@ -1,6 +1,6 @@
 # Master
 
-The firmware of the master: an ESP32-S3 that decides what the whole array shows and broadcasts it to all nodes over RS485. It also runs on a classic ESP32. Its board is the [master PCB](../../pcb/master-pcb/README.md). The base principles are in the [software README](../README.md).
+The firmware of the master: an ESP32-S3 that decides what the whole array shows and broadcasts it to all nodes over RS485. It also runs on a classic ESP32, but without the slave update. Its board is the [master PCB](../../pcb/master-pcb/README.md). The base principles are in the [software README](../README.md).
 
 ## Contents
 
@@ -8,6 +8,7 @@ The firmware of the master: an ESP32-S3 that decides what the whole array shows 
 - [File map](#file-map)
 - [Data flow](#data-flow)
 - [Grid and orientation](#grid-and-orientation)
+- [Wi-Fi and time](#wi-fi-and-time)
 - [Firmware update of the slaves](#firmware-update-of-the-slaves)
 - [USB commands](#usb-commands)
 - [Build and flash](#build-and-flash)
@@ -16,7 +17,7 @@ The firmware of the master: an ESP32-S3 that decides what the whole array shows 
 
 The master decides, the slaves draw. The work is split across the two cores:
 
-- **Core 0 decides** and talks to the outside: USB, later Wi-Fi and the web UI. It stores the settings in NVS (the ESP32's key-value store in flash).
+- **Core 0 decides** and talks to the outside: USB and Wi-Fi, later the web UI. It stores the settings in NVS (the ESP32's key-value store in flash).
 - **Core 1 sends**, every 16.7 ms. It computes the hand angles for this moment and puts them on the bus. It never waits for core 0.
 
 They meet in the mailbox. Like on the slave, it holds state, not messages: the settings, the current motion, and per node the mode, the widget and the diagnostic mode. Core 1 copies it when it changed.
@@ -28,8 +29,9 @@ flowchart LR
   subgraph core0 [Core 0: decide, nodes by grid position]
     usb_cmd
     web_ui["web_ui (later)"]
-    wifi["wifi (later)"]
-    time_source["time_source (later)"]
+    wifi_link
+    time_source
+    notice
     sysclock[(system clock)]
     clock_engine
     widget_engine
@@ -45,6 +47,9 @@ flowchart LR
   end
   USB([USB]) --> usb_cmd
   Browser([Browser]) -.-> web_ui
+  Router([Router]) <--> wifi_link
+  usb_cmd --> wifi_link
+  web_ui -.-> wifi_link
   usb_cmd --> settings
   usb_cmd --> clock_engine
   usb_cmd --> widget_engine
@@ -52,9 +57,12 @@ flowchart LR
   web_ui -.-> clock_engine
   web_ui -.-> widget_engine
   settings <--> NVS[(NVS)]
-  time_source -.-> sysclock
-  sysclock --> clock_engine
-  sysclock --> widget_engine
+  wifi_link --> time_source
+  time_source --> sysclock
+  sysclock -.-> clock_engine
+  wifi_link --> notice
+  time_source --> notice
+  notice -- hints --> widget_engine
   settings --> mailbox[(mailbox)]
   clock_engine -- motion --> mailbox
   widget_engine -- widget per node --> mailbox
@@ -71,7 +79,7 @@ flowchart LR
   addr_tx --> ADDR([ADDR])
 ```
 
-Dotted: later. `wifi` connects the master to the home network for `web_ui` and `time_source`. `time_source` only sets the system clock. Every module on core 0 can read it.
+Dotted: later. `wifi_link` connects the master to the home network. `time_source` sets the system clock, and every module on core 0 can read it. `notice` shows a hint on the displays when one of the two needs the user.
 
 ## File map
 
@@ -83,9 +91,10 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `include/board.h` | Pins per board (`esp32s3`, `esp32dev`) | – | ✅ |
 | `usb_cmd` | Text commands over USB → `settings`, `clock_engine`, `widget_engine`. Receives the update image | 0 | ✅ |
 | `web_ui` | The same as `usb_cmd`, from a browser. Calls the same functions | 0 | later |
-| `wifi` | Joins the home network. Opens its own access point for the setup if that fails | 0 | later |
-| `time_source` | Sets the system clock via NTP, with the time zone | 0 | later |
-| `settings` | The user's settings: layout, orientation, rotation, brightness, repeat period. Loads them from NVS at boot, stores every change at once | 0 | ✅ |
+| `wifi_link` | Joins the home network. Opens its own access point for the setup if that fails. Keeps the passwords | 0 | ✅ |
+| `time_source` | Sets the system clock via NTP, with the time zone | 0 | ✅ |
+| `notice` | Decides which hint is on the displays: how to join the access point, "No Wi-Fi", "No time" | 0 | ✅ |
+| `settings` | The user's settings: layout, orientation, rotation, brightness, repeat period, time zone. Loads them from NVS at boot, stores every change at once | 0 | ✅ |
 | `clock_engine` | Clock mode: decides **what** the hands do and **when**, and writes it as a motion into the mailbox, plus the clock look of every node. v1: `move` and the wave test pattern. Later: the digits at every minute | 0 | ✅ |
 | `widget_engine` | Widget mode: builds the widget of one node: elements, where they sit on the display, fonts, texts | 0 | ✅ |
 | `mailbox` | Hand-over between the cores. Holds state, not messages | both | ✅ |
@@ -131,9 +140,28 @@ The ADDR chain decides which node is row r, pos p. The orientation decides its g
 
 To check it: the diagnostic screen shows address, row and pos on every node. If node 0 sits in the wrong corner, change the orientation. No rewiring. Widgets keep their grid position: a widget top right stays top right.
 
+## Wi-Fi and time
+
+The clock has no keyboard. To learn the home network, it opens its own Wi-Fi, the access point "Kaleidoclock". The displays show its name, its password and the address to open.
+
+| Situation | Access point |
+| --- | --- |
+| No network stored, or after `forget` | Opens at once |
+| A newly entered network doesn't work | Opens after 30 s |
+| No connection since power-on | Opens after 3 minutes. The stored network is still tried |
+| Connected once, then lost | Stays closed. The clock keeps running and reconnects silently |
+
+So a new router password needs no USB: unplug the clock, plug it in and wait 3 minutes.
+
+- **Passwords:** every clock makes its own random access point password at the first start. It and the home Wi-Fi password are in NVS, not encrypted. Only the displays show the first one, nothing shows the second one.
+- **Time:** from `pool.ntp.org`, once per hour. The clock has no battery, so after a power cut the time is unknown until the first answer.
+- **Time zone:** a POSIX TZ line. It contains the summer time rules, so the change needs no code.
+
+Details are in the headers: [`wifi_link.h`](src/wifi_link.h), [`time_source.h`](src/time_source.h), [`notice.h`](src/notice.h).
+
 ## Firmware update of the slaves
 
-The image comes over USB with its CRC32 (`u <size> <crc>`, sent by [`software/slave/tools/bus_update.py`](../slave/tools/bus_update.py)). Core 0 receives it into 4 KB blocks on the heap, while core 1 keeps sending the clock. Without PSRAM, the image can have at most ~150 KB. Today it is 125 KB.
+The image comes over USB with its CRC32 (`u <size> <crc>`, sent by [`software/slave/tools/bus_update.py`](../slave/tools/bus_update.py)). Core 0 receives it into 4 KB blocks on the heap, while core 1 keeps sending the clock. This needs PSRAM: the image has 125 KB, and next to Wi-Fi a classic ESP32 has only ~50 KB left. It answers `error memory`.
 
 1. **Check.** The master computes the CRC32 of what arrived. A mismatch: `error crc`, nothing goes on the bus. Without this check, a byte broken on USB would be broadcast with a matching CRC, and the slaves would install it.
 2. **Rounds.** `update_tx` replaces all normal frames. 3 rounds of all chunks. After every 16 chunks (4 KB, one flash write on the slave): 238 ms pause, counted from the last byte on the wire. The pause is measured in [tests/README.md, OTA](../../tests/README.md). `TRUNK` keeps running.
@@ -159,7 +187,10 @@ One line per command, one reply line. Every setting is stored in NVS at once. Th
 | `diag 1 0 1` / `diag all 0` | Diagnostic screen on or off, for the node at x = 1, y = 0 or for all |
 | `text 1 0 22°C` | Text widget at x = 1, y = 0 |
 | `clock 1 0` | That node back to the clock |
-| `info` | All settings in one line |
+| `wifi "name" "password"` | Joins this Wi-Fi. Open network: `""` |
+| `forget` | Erases the stored Wi-Fi and opens the access point |
+| `zone CET-1CEST,M3.5.0,M10.5.0/3` | Time zone as a POSIX TZ line |
+| `info` | All settings, the Wi-Fi state and the time in one line. Never a password |
 | `u <size> <crc>` | Slave update. Used by `bus_update.py` |
 
 ## Build and flash

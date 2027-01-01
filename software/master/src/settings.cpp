@@ -64,9 +64,11 @@ namespace {
 // the struct, the stored size no longer matches and the defaults are used.
 constexpr const char* NVS_NAMESPACE = "clock72";
 constexpr const char* NVS_KEY       = "values";
+constexpr const char* NVS_KEY_ZONE  = "zone";
 
 Preferences nvs;
 Values      current;
+char        zone[MAX_TIME_ZONE + 1];
 
 // True if every value is in its range. Used for loaded values, which may come
 // from an older firmware.
@@ -74,6 +76,11 @@ bool valid(const Values& v) {
     uint8_t w, h;
     return gridSize(v.rowLengths, v.rowCount, v.orientation.rowsVertical, &w, &h) == OK &&
            v.rotation <= 3 && v.brightnessPct <= 100 && v.repeatS >= 1 && v.repeatS <= 60;
+}
+
+bool validZone(const char* tz) {
+    const size_t len = strlen(tz);
+    return len > 0 && len <= MAX_TIME_ZONE && strchr(tz, ' ') == nullptr;
 }
 
 // Makes `v` the current values: NVS, then the mailbox. Skips both if nothing
@@ -95,6 +102,9 @@ void begin() {
     const bool found = nvs.getBytesLength(NVS_KEY) == sizeof(Values) &&
                        nvs.getBytes(NVS_KEY, &loaded, sizeof(loaded)) == sizeof(Values);
     current = (found && valid(loaded)) ? loaded : DEFAULTS;
+    if (!nvs.isKey(NVS_KEY_ZONE) || nvs.getString(NVS_KEY_ZONE, zone, sizeof(zone)) == 0 || !validZone(zone)) {
+        strlcpy(zone, DEFAULT_TIME_ZONE, sizeof(zone));
+    }
     mailbox::setSettings(toMailbox(current));
 }
 
@@ -134,6 +144,18 @@ Result setRepeat(uint8_t seconds) {
     Values v = current;
     v.repeatS = seconds;
     return apply(v);
+}
+
+Result setTimeZone(const char* posixTz) {
+    if (!validZone(posixTz)) return ERR_RANGE;
+    if (strcmp(posixTz, zone) == 0) return OK;   // unchanged: no flash write
+    strlcpy(zone, posixTz, sizeof(zone));
+    nvs.putString(NVS_KEY_ZONE, zone);
+    return OK;
+}
+
+const char* timeZone() {
+    return zone;
 }
 
 const Values& get() {

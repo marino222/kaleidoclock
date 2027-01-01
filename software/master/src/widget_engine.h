@@ -6,8 +6,10 @@
 // Writes WIDGET_INIT (the form) and the element texts into the mailbox.
 // The slave only draws elements; what a widget means is decided here.
 //
-// v1 has one widget: one text in the middle, white on black. The font follows
-// the text length, so a short text is as big as possible:
+// Two widgets so far, both white on black:
+//   text     one text in the middle
+//   titled   a small grey title with a value below it
+// The font of `text` follows the length, so a short text is as big as possible:
 //   up to 4 characters   FONT_HUGE      up to 10   FONT_MEDIUM
 //   up to 6              FONT_LARGE     more       FONT_SMALL
 // A new text in the same font class changes only the element's content: the
@@ -19,5 +21,9 @@ namespace widget_engine {
 // False if pos is outside the grid or the text is longer than
 // protocol::MAX_WIDGET_DATA bytes (a degree sign or an umlaut counts 2).
 bool text(mailbox::GridPos pos, const char* text);
+
+// Shows `value` with the small `title` above it. The value always has
+// FONT_MEDIUM, about 225 px are free: any IP address fits. False as in text().
+bool titled(mailbox::GridPos pos, const char* title, const char* value);
 
 }  // namespace widget_engine
