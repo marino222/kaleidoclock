@@ -9,6 +9,7 @@
 #include "replica.h"
 #include "settings.h"
 #include "time_source.h"
+#include "web_api.h"
 #include "wifi_link.h"
 
 // The files in web/, compressed and built into the firmware (tools/gzip_web.py).
@@ -22,7 +23,6 @@ namespace web_ui {
 namespace {
 
 constexpr const char* HOST_NAME    = "kaleidoclock";     // http://kaleidoclock.local
-constexpr const char* OWN_HEADER   = "X-Kaleidoclock";
 constexpr const char* PASSWORD_HEADER = "X-Password";   // master update only
 constexpr uint8_t     MAX_NETWORKS = 20;
 
@@ -132,13 +132,6 @@ void getScan() {
 
 // --- POST ---
 
-// False, and answered, if the request does not come from our page (header).
-bool fromOurPage() {
-    if (server.hasHeader(OWN_HEADER)) return true;
-    server.send(403, "text/plain", "forbidden");
-    return false;
-}
-
 void answer(bool ok) { server.send(ok ? 200 : 400, "text/plain", ok ? "ok" : "error"); }
 
 void later(Action a) {
@@ -147,7 +140,7 @@ void later(Action a) {
 }
 
 void postWifi() {
-    if (!fromOurPage()) return;
+    if (!web_api::fromOurPage(server)) return;
     joinSsid     = server.arg("ssid");
     joinPassword = server.arg("password");
     const size_t len = joinPassword.length();
@@ -158,13 +151,13 @@ void postWifi() {
 }
 
 void postForget() {
-    if (!fromOurPage()) return;
+    if (!web_api::fromOurPage(server)) return;
     answer(true);
     later(ACTION_FORGET);
 }
 
 void postZone() {
-    if (!fromOurPage()) return;
+    if (!web_api::fromOurPage(server)) return;
     answer(settings::setTimeZone(server.arg("zone").c_str()) == settings::OK);
 }
 
@@ -174,7 +167,7 @@ void receiveUpdate() {
     HTTPRaw& raw = server.raw();
     switch (raw.status) {
         case RAW_START:
-            if (server.hasHeader(OWN_HEADER)) {
+            if (server.hasHeader(web_api::OWN_HEADER)) {
                 master_update::begin(server.header(PASSWORD_HEADER).c_str(), server.clientContentLength());
             }
             break;
@@ -185,7 +178,7 @@ void receiveUpdate() {
 }
 
 void postUpdate() {
-    if (!fromOurPage()) return;
+    if (!web_api::fromOurPage(server)) return;
     if (!master_update::finish()) {
         server.send(400, "text/plain", String("error: ") + master_update::error() + "\n");
         return;
@@ -234,8 +227,9 @@ void begin() {
     server.on("/api/forget", HTTP_POST, postForget);
     server.on("/api/zone", HTTP_POST, postZone);
     server.on("/api/update", HTTP_POST, postUpdate, receiveUpdate);
+    web_api::begin(server);
     server.onNotFound(other);
-    const char* headers[] = {OWN_HEADER, PASSWORD_HEADER};
+    const char* headers[] = {web_api::OWN_HEADER, PASSWORD_HEADER};
     server.collectHeaders(headers, 2);
     server.enableDelay(false);   // the control task has its own pause
     server.begin();

@@ -7,7 +7,7 @@
 // printed, so a script can read the replies line by line.
 //
 // usb_cmd only calls settings, clock_engine and widget_engine (exception: diag,
-// see below). The web UI will call the same functions.
+// see below). The web UI (web_api) calls the same functions.
 //
 // Slice 1 commands (the full set is in README.md, USB commands):
 //   layout 2 2              nodes per row, one number per row

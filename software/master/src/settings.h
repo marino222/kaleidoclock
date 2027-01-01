@@ -49,7 +49,8 @@ Result setRepeat(uint8_t seconds);
 // Development, not stored: a small array shows another part of a large grid.
 // view 6 0 on the 2x2 with the layout of 8 x 3: the top of the last digit.
 // ERR_RANGE outside the grid. A new layout or orientation resets it to 0, 0.
-Result setView(mailbox::GridPos topLeft);
+Result           setView(mailbox::GridPos topLeft);
+mailbox::GridPos view();
 
 // The current values, for `info`.
 const Values& get();
@@ -93,7 +94,7 @@ struct Look {
     uint16_t handColor;         // RGB565, as in protocol::ClockInitData
     uint16_t backColor;
     uint8_t  lengthPct;         // 30..100 % of the face radius
-    uint8_t  width;             // 2..30 px
+    uint8_t  width;             // 2..20 px
 };
 constexpr Look DEFAULT_LOOK = {0xFFFF, 0x0000, 90, 10};
 Result      setLook(const Look& look);

@@ -2,11 +2,11 @@
 
 // Web UI: one page, served on port 80. Core 0 only.
 //
-// Calls the same functions as usb_cmd. Uses the WebServer of arduino-esp32,
+// Serves the page, the Wi-Fi setup, the time zone, the live view and the master
+// update. All other settings are in web_api. Calls the same functions as usb_cmd. Uses the WebServer of arduino-esp32,
 // which handles one request inside poll(). So everything is still changed from
 // one task only, and no module on core 0 needs a lock.
 //
-// Step 1 has the setup only:
 //   GET  /            the page (web/index.html, with web/zones.js)
 //   GET  /api/state   Wi-Fi state, network name, local time, time zone (JSON)
 //   GET  /api/scan    networks in range. Starts a scan, the page asks again

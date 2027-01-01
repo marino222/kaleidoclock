@@ -31,6 +31,7 @@ flowchart LR
   subgraph core0 [Core 0: decide, nodes by grid position]
     usb_cmd
     web_ui
+    web_api
     replica
     master_update
     wifi_link
@@ -38,6 +39,7 @@ flowchart LR
     notice
     sysclock[(system clock)]
     digits
+    transitions
     clock_engine
     widget_engine
     settings
@@ -62,14 +64,16 @@ flowchart LR
   usb_cmd --> settings
   usb_cmd --> clock_engine
   usb_cmd --> widget_engine
-  web_ui --> settings
-  web_ui -.-> clock_engine
-  web_ui -.-> widget_engine
+  web_ui -- settings, tests --> web_api
+  web_api --> settings
+  web_api --> clock_engine
+  web_api -.-> widget_engine
   settings <--> NVS[(NVS)]
   wifi_link --> time_source
   time_source --> sysclock
   sysclock --> clock_engine
   digits --> clock_engine
+  transitions --> clock_engine
   wifi_link --> notice
   time_source --> notice
   notice -- hints --> widget_engine
@@ -102,7 +106,8 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `main.cpp` | Startup, the control task on core 0 and the loop on core 1. Only connects the modules | both | ✅ |
 | `include/board.h` | Pins per board (`esp32s3`, `esp32dev`) | – | ✅ |
 | `usb_cmd` | Text commands over USB → `settings`, `clock_engine`, `widget_engine`. Receives the update image | 0 | ✅ |
-| `web_ui` | Serves the web page. So far: live replica, Wi-Fi setup and time zone. Later the same as `usb_cmd`, with the same functions | 0 | ✅ |
+| `web_ui` | Serves the web page, the Wi-Fi setup and the time zone | 0 | ✅ |
+| `web_api` | What the page can read and set: transitions, look, display, arrangement, tests. Calls the same functions as `usb_cmd` | 0 | ✅ |
 | `replica` | Sends the finished angles to every open web page (at most two), 20 times per second. The page draws the whole clock from them, live | 0 | ✅ |
 | `master_update` | Writes a new master firmware into the unused firmware slot and switches to it | 0 | ✅ |
 | `web/` | The page (`index.html`) and the time zone table (`zones.js`), built into the firmware | – | ✅ |
@@ -111,9 +116,11 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `wifi_link` | Joins the home network. Opens its own access point for the setup if that fails. Keeps the passwords | 0 | ✅ |
 | `time_source` | Sets the system clock via NTP, with the time zone | 0 | ✅ |
 | `notice` | Decides which hint is on the displays: how to join the access point, "No Wi-Fi", "No time" | 0 | ✅ |
-| `settings` | The user's settings: layout, orientation, rotation, brightness, repeat period, time zone, digit style. Loads them from NVS at boot, stores every change at once | 0 | ✅ |
+| `settings` | The user's settings: layout, orientation, rotation, brightness, repeat period, time zone, digit style, transitions, look of the hands. Loads them from NVS at boot, stores every change at once | 0 | ✅ |
 | `clock_engine` | Clock mode: decides **what** the hands do and **when**, and writes it as a motion into the mailbox, plus the clock look of every node. Shows the time. `move` and the wave are for tests | 0 | ✅ |
 | `digits` | The shapes of the digits: where the hands of a dial point | 0 | ✅ |
+| `transitions` | The six ways from one time to the next, as a motion per dial | 0 | ✅ |
+| `color` | `ffa500` ↔ RGB565, the color format of the displays | 0 | ✅ |
 | `widget_engine` | Widget mode: builds the widget of one node: elements, where they sit on the display, fonts, texts | 0 | ✅ |
 | `mailbox` | Hand-over between the cores. Holds state, not messages | both | ✅ |
 | `clock_animator` | Clock mode: computes **where** every hand is **now** and how visible, from the motion. Holds the last position when a motion ends | 1 | ✅ |
@@ -123,7 +130,7 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `addr_tx` | ADDR chain: `TRUNK` every 100 ms, from the layout | 1 | ✅ |
 | `update_tx` | Slave update: replaces the normal frames by the update rounds | 1 | ✅ |
 
-The protocol comes from [`shared/protocol.h`](../shared/protocol.h). `clock_engine`, `widget_engine`, `clock_animator`, `grid_map` and `scheduler` touch no hardware and are unit-tested on the PC.
+The protocol comes from [`shared/protocol.h`](../shared/protocol.h). `digits`, `transitions`, `color`, `clock_animator`, `grid_map` and `scheduler` touch no hardware and are unit-tested on the PC.
 
 **Why `clock_animator` is on core 1.** Its angles change every frame. On core 0 a Wi-Fi burst could delay them, and the hands would stutter. What changes rarely, the decision, is on core 0 (`clock_engine`).
 
@@ -183,7 +190,7 @@ Details are in the headers: [`wifi_link.h`](src/wifi_link.h), [`time_source.h`](
 
 The time needs a grid of 8 x 3. On any other grid the hands rest.
 
-- **Minute change:** the movement starts 8 s early and ends at second 0. In between the hands rest.
+- **Minute change:** the movement starts 8 s early (adjustable, 3 to 20 s) and ends at second 0. In between the hands rest.
 - **Jump:** after power-on or a new time zone, the hands go straight to the right time within 3 s.
 
 Two hands can't draw every digit completely. So there are two styles:
@@ -191,9 +198,22 @@ Two hands can't draw every digit completely. So there are two styles:
 | Style | Look |
 | --- | --- |
 | `mechanical` (default) | Two hands per dial, as in a real clock. 3, 4, 6, 8 and 9 have a small gap. Unused dials rest at the lower left |
-| `closed` | A third hand closes the gap. Unused dials of 1, 4 and 7 are black. Both fade during the movement |
+| `closed` | A third hand closes the gap. Unused dials of 1, 4 and 7 are black. Both fade in the last third of the movement |
 
 While a dial needs no third hand, it lies hidden under hand 1.
+
+There are six ways from one time to the next. In all but `direct` every dial takes part, also the black ones:
+
+| Transition | Movement |
+| --- | --- |
+| `direct` | The shortest way. What stays the same doesn't move |
+| `turn` | All hands clockwise, at least once around |
+| `oppose` | Hand 1 clockwise, hand 2 counter-clockwise |
+| `line` | All dials form parallel lines, turn together and split up again |
+| `right` | A wave, column after column |
+| `centre` | A wave, from the centre outwards |
+
+The user ticks the ones they like. The clock picks a random one of them, never the same twice in a row. The feel is one setting for all: duration, speeding up, braking, and the ending (`smooth`, `swing` past the target, `bounce`).
 
 To test it on the 2x2: `layout 3 3 3 3 3 3 3 3` makes it a corner of the full grid, `view 6 0` moves it to the last digit.
 
@@ -211,7 +231,7 @@ The slave side is in the [slave README](../slave/README.md#firmware-update).
 
 ## USB commands
 
-One line per command, one reply line. Every setting is stored in NVS at once. The web UI will call the same functions, and every web UI action gets a USB command too.
+One line per command, one reply line. Every setting is stored in NVS at once. The web page calls the same functions, and every action on the page has a USB command too.
 
 | Command | Effect |
 | --- | --- |
@@ -227,6 +247,10 @@ One line per command, one reply line. Every setting is stored in NVS at once. Th
 | `clock 1 0` | That node back to the clock |
 | `time` | Back to the time after `wave` or `move` |
 | `style closed` | Digit style: `mechanical` or `closed` |
+| `transitions turn line` | Which transitions may run. Only one: always that one |
+| `change 8 50 50 smooth` | Duration in s, speeding up and braking 0–100, ending `smooth`, `swing` or `bounce` |
+| `play line` | Shows a transition now: back one minute, then forward again |
+| `look ffffff 000000 90 10` | Color of the hands and the background, length in %, width in px |
 | `view 6 0` | Development: a small array shows another part of a large grid, here from x = 6, y = 0 on. Not stored |
 | `wifi "name" "password"` | Joins this Wi-Fi. Open network: `""` |
 | `forget` | Erases the stored Wi-Fi and opens the access point |

@@ -5,55 +5,178 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kaleidoclock</title>
 <style>
-  :root { color-scheme: dark; --line: #3a3d44; --accent: #ffa500; --muted: #a0a4ad; }
+  :root { color-scheme: dark; --line: #3a3d44; --accent: #ffa500; --muted: #a0a4ad; --page: #15171b; --field: #1f2228; }
   * { box-sizing: border-box; }
-  body { margin: 0 auto; max-width: 26rem; padding: 1.5rem 1rem 3rem; background: #15171b; color: #eceef2;
+  body { margin: 0 auto; max-width: 30rem; padding: 0 1rem 3rem; background: var(--page); color: #eceef2;
          font: 1rem/1.5 system-ui, sans-serif; }
-  h1 { font-size: 1.4rem; margin: 0 0 1rem; }
-  h2 { font-size: 1.05rem; margin: 2rem 0 .5rem; }
+  header { position: sticky; top: 0; z-index: 1; margin: 0 -1rem; padding: 1rem 1rem 0; background: var(--page);
+           border-bottom: 1px solid var(--line); }
+  .top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: .6rem; }
+  h1 { font-size: 1.25rem; margin: 0; }
+  #time { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+  h2 { font-size: 1.05rem; margin: 1.8rem 0 .3rem; }
   p { margin: .5rem 0; }
   .muted { color: var(--muted); font-size: .9rem; }
-  #time { font-size: 2.2rem; font-variant-numeric: tabular-nums; }
+  #live { display: block; width: 100%; }
+  #live.old { opacity: .35; }
+  #live.tap { cursor: pointer; }
+  nav { display: flex; margin-top: .4rem; overflow-x: auto; scrollbar-width: none; }
+  nav button { flex: 1 0 auto; width: auto; margin: 0; padding: 0 .4rem; background: none; border: 0; border-radius: 0;
+               border-bottom: 3px solid transparent; color: var(--muted); }
+  nav button[aria-selected=true] { color: inherit; border-color: var(--accent); }
+  #note { min-height: 1.4rem; margin: .4rem 0; font-size: .9rem; }
+  section > h2:first-child { margin-top: .8rem; }
+  #note.bad { color: #ff9a8a; }
   label { display: block; margin: .8rem 0 .2rem; }
   input, select, button { width: 100%; min-height: 2.8rem; padding: 0 .8rem; font: inherit; color: inherit;
-                          background: #1f2228; border: 1px solid var(--line); border-radius: .5rem; }
+                          background: var(--field); border: 1px solid var(--line); border-radius: .5rem; }
   button { cursor: pointer; margin-top: 1rem; }
-  button.main { background: var(--accent); border-color: var(--accent); color: #15171b; font-weight: 600; }
-  button:disabled { opacity: .5; }
+  button.main { background: var(--accent); border-color: var(--accent); color: var(--page); font-weight: 600; }
+  button:disabled, input:disabled { opacity: .5; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  #live { display: block; width: 100%; margin-bottom: 1rem; }
-  #live.old { opacity: .35; }
-  .check { display: flex; gap: .5rem; align-items: center; }
-  .check input { width: 1.2rem; min-height: 1.2rem; }
+  input[type=range] { padding: 0; min-height: 2rem; accent-color: var(--accent); background: none; border: 0; }
+  input[type=color] { padding: .25rem; }
+  .check { display: flex; gap: .6rem; align-items: center; margin: 0; }
+  .check input, .row input[type=checkbox] { flex: none; width: 1.3rem; min-height: 1.3rem; accent-color: var(--accent); }
+  .row { display: flex; align-items: center; gap: .6rem; min-height: 3.2rem; border-bottom: 1px solid var(--line); }
+  .row label { flex: 1; margin: 0; }
+  .row label small { display: block; color: var(--muted); }
+  .row button { flex: none; width: auto; min-height: 2.3rem; margin: 0; }
+  .slider { display: flex; justify-content: space-between; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .8rem; align-items: end; }
+  .pair > button { margin-top: .8rem; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
-<h1>Kaleidoclock</h1>
-<canvas id="live" class="old" role="img" aria-label="Live view of all dials" hidden></canvas>
-<p id="liveNote" class="muted" hidden></p>
-<div id="time">--:--:--</div>
-<p id="status" role="status">Connecting to the clock …</p>
+<header>
+  <div class="top"><h1>Kaleidoclock</h1><div id="time">--:--:--</div></div>
+  <canvas id="live" class="old" role="img" aria-label="Live view of all dials" hidden></canvas>
+  <p id="liveNote" class="muted" hidden></p>
+  <nav role="tablist" aria-label="Settings">
+    <button role="tab" id="tab-clock" aria-controls="page-clock">Clock</button>
+    <button role="tab" id="tab-display" aria-controls="page-display">Display</button>
+    <button role="tab" id="tab-wifi" aria-controls="page-wifi">Wi-Fi and time</button>
+    <button role="tab" id="tab-developer" aria-controls="page-developer">Developer</button>
+  </nav>
+  <p id="note" class="muted" role="status"></p>
+</header>
 
-<h2>Wi-Fi</h2>
-<form id="join">
-  <label for="network">Network</label>
-  <select id="network"><option value="">Searching …</option></select>
-  <div id="otherBox" hidden>
-    <label for="other">Name of the network</label>
-    <input id="other" maxlength="32" autocapitalize="none" autocorrect="off" spellcheck="false">
+<section id="page-clock" role="tabpanel" aria-labelledby="tab-clock" hidden>
+  <h2>Minute change</h2>
+  <p class="muted">The clock picks one of the ticked ones at random. Tick only one to always get that one.</p>
+  <div id="transitions"></div>
+  <label class="slider" for="duration"><span>Duration</span><output id="durationOut"></output></label>
+  <input id="duration" type="range" min="3" max="20">
+  <label class="slider" for="speedup"><span>Speeding up</span><output id="speedupOut"></output></label>
+  <input id="speedup" type="range" min="0" max="100" step="5">
+  <label class="slider" for="brake"><span>Braking</span><output id="brakeOut"></output></label>
+  <input id="brake" type="range" min="0" max="100" step="5">
+  <label for="ending">Ending</label>
+  <select id="ending">
+    <option value="smooth">Smooth</option>
+    <option value="swing">Swing past and come back</option>
+    <option value="bounce">Bounce</option>
+  </select>
+
+  <h2>Digits</h2>
+  <label for="style">Style</label>
+  <select id="style">
+    <option value="mechanical">Mechanical: two hands, all dials visible</option>
+    <option value="closed">Closed: a third hand closes the gaps, unused dials go dark</option>
+  </select>
+
+  <h2>Hands</h2>
+  <div class="pair">
+    <div><label for="hands">Hands</label><input id="hands" type="color"></div>
+    <div><label for="back">Background</label><input id="back" type="color"></div>
   </div>
-  <label for="password">Password</label>
-  <input id="password" type="password" maxlength="63" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off">
-  <label class="check"><input id="show" type="checkbox"> Show password</label>
-  <p class="muted">The clock needs a 2.4 GHz network.</p>
-  <button class="main">Connect</button>
-</form>
-<button id="forget" hidden>Forget Wi-Fi</button>
+  <label class="slider" for="width"><span>Width</span><output id="widthOut"></output></label>
+  <input id="width" type="range" min="2" max="20">
+  <label class="slider" for="length"><span>Length</span><output id="lengthOut"></output></label>
+  <input id="length" type="range" min="30" max="100">
+  <button id="lookReset">White on black, as at the start</button>
+</section>
 
-<h2><label for="zone">Time zone</label></h2>
-<select id="zone"></select>
-<p id="zoneNote" class="muted"></p>
+<section id="page-display" role="tabpanel" aria-labelledby="tab-display" hidden>
+  <h2>Display</h2>
+  <label class="slider" for="brightness"><span>Brightness</span><output id="brightnessOut"></output></label>
+  <input id="brightness" type="range" min="1" max="100">
+  <label for="rotation">Rotation of every display</label>
+  <select id="rotation">
+    <option value="0">0°</option><option value="1">90°</option><option value="2">180°</option><option value="3">270°</option>
+  </select>
+
+  <h2>Arrangement</h2>
+  <p class="muted">How the displays are wired. Needed once, after building. The address on the diagnostic screen
+    (tab Developer) shows the order.</p>
+  <form id="arrange">
+    <label for="rows">Displays per row, one number for each row</label>
+    <input id="rows" autocomplete="off" inputmode="text" placeholder="8 8 8">
+    <label for="vertical">The rows run</label>
+    <select id="vertical"><option value="0">from left to right</option><option value="1">from top to bottom</option></select>
+    <label for="row0last">The first row is</label>
+    <select id="row0last"></select>
+    <label for="pos0last">The first display of a row is</label>
+    <select id="pos0last"></select>
+    <p class="muted" id="gridNote"></p>
+    <button class="main">Apply</button>
+  </form>
+</section>
+
+<section id="page-wifi" role="tabpanel" aria-labelledby="tab-wifi" hidden>
+  <h2>Wi-Fi</h2>
+  <p id="status">Connecting to the clock …</p>
+  <form id="join">
+    <label for="network">Network</label>
+    <select id="network"><option value="">Searching …</option></select>
+    <div id="otherBox" hidden>
+      <label for="other">Name of the network</label>
+      <input id="other" maxlength="32" autocapitalize="none" autocorrect="off" spellcheck="false">
+    </div>
+    <label for="password">Password</label>
+    <input id="password" type="password" maxlength="63" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off">
+    <label class="check"><input id="show" type="checkbox"> Show password</label>
+    <p class="muted">The clock needs a 2.4 GHz network.</p>
+    <button class="main">Connect</button>
+  </form>
+  <button id="forget" hidden>Forget Wi-Fi</button>
+
+  <h2>Time zone</h2>
+  <label for="zone">City</label>
+  <select id="zone"></select>
+  <p id="zoneNote" class="muted"></p>
+</section>
+
+<section id="page-developer" role="tabpanel" aria-labelledby="tab-developer" hidden>
+  <p class="muted">For tests. Nothing here can damage anything.</p>
+  <button id="backToTime" class="main">Back to the time</button>
+
+  <h2>Diagnostic screen</h2>
+  <p class="muted">Address, position and lost frames. Tap a dial in the live view to switch it on or off.</p>
+  <div class="pair"><button id="diagOn">All on</button><button id="diagOff">All off</button></div>
+
+  <h2>Wave</h2>
+  <div class="pair">
+    <div><label for="speed">Degrees per second</label><input id="speed" type="number" min="-720" max="720" value="45"></div>
+    <button id="wave">Start</button>
+  </div>
+
+  <h2>Move all hands</h2>
+  <div class="pair">
+    <div><label for="deg1">Hand 1, degrees</label><input id="deg1" type="number" min="0" max="359" value="0"></div>
+    <div><label for="deg2">Hand 2, degrees</label><input id="deg2" type="number" min="0" max="359" value="180"></div>
+  </div>
+  <button id="move">Move</button>
+
+  <h2>Part of the grid</h2>
+  <p class="muted">A small array can show another part of a large grid. Not stored.</p>
+  <div class="pair">
+    <div><label for="viewx">From column</label><input id="viewx" type="number" min="0" max="71" value="0"></div>
+    <div><label for="viewy">From row</label><input id="viewy" type="number" min="0" max="71" value="0"></div>
+  </div>
+  <button id="view">Show</button>
+</section>
 
 <script src="/zones.js"></script>
 <script>
@@ -69,10 +192,16 @@ let state = null;       // the last answer of /api/state
 let joinStart = 0;      // when "Connect" was pressed, 0 = not waiting
 let joinName = "";
 let joinFailed = false;
+let silent = false;      // the clock did not answer last time
 
 const post = (path, values) => fetch(path, {
   method: "POST", headers: { "X-Kaleidoclock": "1" }, body: new URLSearchParams(values)
-}).then(r => { if (!r.ok) throw new Error(r.status); });
+}).then(async r => { if (!r.ok) throw new Error(await r.text()); });
+
+function note(text, bad) {
+  $("note").textContent = text;
+  $("note").className = bad ? "bad" : "muted";
+}
 
 // --- State, asked again and again. The phone may lose the clock for a moment
 //     when its access point changes the channel: then the next answer counts.
@@ -80,9 +209,12 @@ const post = (path, values) => fetch(path, {
 async function refresh() {
   try {
     const r = await fetch("/api/state", { signal: AbortSignal.timeout(4000) });
+    const first = !state;
     state = await r.json();
     draw();
-  } catch { $("status").textContent = "No answer from the clock. Trying again …"; }
+    if (first && !location.hash && state.wifi !== "connected") openTab("wifi");
+    if (silent) { silent = false; note(""); }
+  } catch { silent = true; note("No answer from the clock. Trying again …", true); }
   setTimeout(refresh, 1000);
 }
 
@@ -189,7 +321,7 @@ function openLive() {
   live.addEventListener("look", e => { look = JSON.parse(e.data); from = to = []; });
   live.addEventListener("hands", e => takeHands(e.data));
   live.onerror = () => {
-    $("live").className = "old";
+    $("live").classList.add("old");
     if (live?.readyState !== EventSource.CLOSED) return;
     $("liveNote").textContent = "No live view. The clock serves two open pages at most.";
     $("liveNote").hidden = false;
@@ -199,7 +331,7 @@ function openLive() {
 function closeLive() {
   live?.close();
   live = null;
-  $("live").className = "old";
+  $("live").classList.add("old");
 }
 
 // A hidden page gives its place to others. The browser's own reconnect is not
@@ -208,7 +340,7 @@ function checkLive() {
   if (live && (document.hidden || performance.now() - liveHeard > SILENCE_MS)) closeLive();
   if (!live && !document.hidden) openLive();
 }
-document.addEventListener("visibilitychange", checkLive);
+document.addEventListener("visibilitychange", () => { checkLive(); if (!document.hidden) loadSettings(); });
 setInterval(checkLive, 1000);
 
 // 13 hex digits per dial: 3 angles in tenths of a degree, 2 levels (replica.cpp).
@@ -222,7 +354,7 @@ function takeHands(text) {
   to = next;
   stepStart = performance.now();
   $("live").hidden = false;
-  $("live").className = "";
+  $("live").classList.remove("old");
   $("liveNote").hidden = true;
   requestDraw();
 }
@@ -296,7 +428,147 @@ function drawDial(g, dial) {
 }
 addEventListener("resize", () => { if (look && to.length) requestDraw(); });
 
+// --- Tabs. The address remembers the open one: /#display ---
+
+const TABS = ["clock", "display", "wifi", "developer"];
+
+function openTab(name) {
+  if (!TABS.includes(name)) name = "clock";
+  for (const t of TABS) {
+    $("page-" + t).hidden = t !== name;
+    $("tab-" + t).setAttribute("aria-selected", t === name);
+    $("tab-" + t).tabIndex = t === name ? 0 : -1;
+  }
+  $("live").classList.toggle("tap", name === "developer");
+}
+TABS.forEach((t, i) => {
+  $("tab-" + t).onclick = () => { history.replaceState(null, "", "#" + t); openTab(t); scrollTo(0, 0); note(""); };
+  $("tab-" + t).onkeydown = e => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!step) return;
+    const next = $("tab-" + TABS[(i + step + TABS.length) % TABS.length]);
+    next.focus(); next.click();
+  };
+});
+addEventListener("hashchange", () => openTab(location.hash.slice(1)));
+
+// --- Settings: read once, and again when the page comes back to the front ---
+
+const TRANSITIONS = [
+  ["direct", "Direct", "The shortest way"],
+  ["turn",   "Full turn", "All clockwise, at least once around"],
+  ["oppose", "Opposing", "The two hands against each other"],
+  ["line",   "Line up", "All parallel, turn together, split up"],
+  ["right",  "Left to right", "A wave, column after column"],
+  ["centre", "From the centre", "A wave, from the centre outwards"]];
+
+$("transitions").append(...TRANSITIONS.map(([name, title, text]) => {
+  const row = document.createElement("div");
+  row.className = "row";
+  row.innerHTML = `<input type="checkbox" id="t-${name}"><label for="t-${name}">${title}<small>${text}</small></label>
+                   <button aria-label="Play ${title}">Play</button>`;
+  row.querySelector("input").onchange = sendTransitions;
+  row.querySelector("button").onclick = () =>
+    send("/api/play", { name }, "Plays as soon as the hands rest.");
+  return row;
+}));
+
+const UNITS = { duration: " s", speedup: " %", brake: " %", width: " px", length: " %", brightness: " %" };
+const showValue = id => { $(id + "Out").textContent = $(id).value + UNITS[id]; };
+for (const id in UNITS) $(id).addEventListener("input", () => showValue(id));
+
+async function loadSettings() {
+  try {
+    const s = await (await fetch("/api/settings")).json();
+    const ticked = s.ticked.split(" ");
+    for (const [name] of TRANSITIONS) $("t-" + name).checked = ticked.includes(name);
+    for (const id of ["duration", "speedup", "brake", "ending", "style", "hands", "back", "width", "length",
+                      "brightness", "rotation", "rows", "vertical", "viewx", "viewy"]) $(id).value = s[id];
+    for (const id in UNITS) showValue(id);
+    $("brake").disabled = s.ending === "bounce";
+    nameSides();
+    $("row0last").value = s.row0last;
+    $("pos0last").value = s.pos0last;
+    showGrid();
+  } catch { setTimeout(loadSettings, 3000); }
+}
+
+// Sends values. If the clock refuses them, the page shows what really applies.
+async function send(path, values, text = "Saved.") {
+  try { await post(path, values); note(text); return true; }
+  catch (e) { note(`Not done: ${e.message}.`, true); loadSettings(); return false; }
+}
+
+const values = (...ids) => Object.fromEntries(ids.map(id => [id, $(id).value]));
+
+function sendTransitions() {
+  const ticked = TRANSITIONS.map(([name]) => name).filter(name => $("t-" + name).checked);
+  if (!ticked.length) { note("At least one has to be ticked.", true); loadSettings(); return; }
+  $("brake").disabled = $("ending").value === "bounce";   // it hits the target without braking
+  send("/api/transitions", { ticked: ticked.join(" "), ...values("duration", "speedup", "brake", "ending") });
+}
+for (const id of ["duration", "speedup", "brake", "ending"]) $(id).onchange = sendTransitions;
+
+$("style").onchange = () => send("/api/style", values("style"));
+const sendLook = () => send("/api/look", values("hands", "back", "width", "length"));
+for (const id of ["hands", "back", "width", "length"]) $(id).onchange = sendLook;
+$("lookReset").onclick = async () => {
+  await send("/api/look", { hands: "#ffffff", back: "#000000", width: 10, length: 90 });
+  loadSettings();
+};
+for (const id of ["brightness", "rotation"]) $(id).onchange = () => send("/api/display", values("brightness", "rotation"));
+
+// --- Arrangement: what "first" and "last" mean depends on the direction ---
+
+function nameSides() {
+  const rows = ["at the top", "at the bottom"], columns = ["at the left", "at the right"];
+  const down = $("vertical").value === "1";
+  for (const [id, names] of [["row0last", down ? columns : rows], ["pos0last", down ? rows : columns]]) {
+    const was = $(id).value || "0";
+    $(id).replaceChildren(...names.map((n, i) => new Option(n, i)));
+    $(id).value = was;
+  }
+}
+
+function showGrid() {
+  const rows = $("rows").value.trim().split(/[\s,]+/).map(Number);
+  const ok = rows.every(n => Number.isInteger(n) && n > 0);
+  const size = ok ? [Math.max(...rows), rows.length] : [];
+  if ($("vertical").value === "1") size.reverse();
+  $("gridNote").textContent = !ok ? "Only numbers, for example: 8 8 8"
+    : `${size[0]} wide, ${size[1]} high.` + (size[0] === 8 && size[1] === 3 ? "" : " The time needs 8 × 3.");
+}
+$("vertical").onchange = () => { nameSides(); showGrid(); };
+$("rows").oninput = showGrid;
+$("arrange").onsubmit = async event => {
+  event.preventDefault();
+  const rows = $("rows").value.trim().split(/[\s,]+/).join(" ");
+  if (await send("/api/layout", { rows, ...values("vertical", "row0last", "pos0last") })) loadSettings();
+};
+
+// --- Developer ---
+
+const test = (values, text) => send("/api/test", values, text);
+$("backToTime").onclick = async () => {
+  if (await test({ do: "diag", on: 0 })) test({ do: "time" }, "Back to the time.");
+};
+$("diagOn").onclick  = () => test({ do: "diag", on: 1 }, "Diagnostic screen on.");
+$("diagOff").onclick = () => test({ do: "diag", on: 0 }, "Diagnostic screen off.");
+$("wave").onclick = () => test({ do: "wave", speed: $("speed").value }, "The wave runs until “Back to the time”.");
+$("move").onclick = () => test({ do: "move", ...values("deg1", "deg2") }, "The hands stay there until “Back to the time”.");
+$("view").onclick = () => send("/api/view", { x: $("viewx").value, y: $("viewy").value }, "Shown until the next restart.");
+$("live").onclick = event => {
+  if ($("page-developer").hidden || !look || !to.length) return;
+  const box = $("live").getBoundingClientRect();
+  const x = Math.floor((event.clientX - box.left) / box.width * look.width);
+  const y = Math.floor((event.clientY - box.top) / box.height * look.height);
+  const on = to[y * look.width + x] ? 1 : 0;      // a dial without a clock: switch it back
+  test({ do: "diag", x, y, on }, `Diagnostic screen ${on ? "on" : "off"}: column ${x}, row ${y}.`);
+};
+
+openTab(location.hash.slice(1));
 refresh();
+loadSettings();
 scan();
 checkLive();
 </script>

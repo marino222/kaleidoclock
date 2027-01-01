@@ -75,7 +75,7 @@ char        zone[MAX_TIME_ZONE + 1];
 DigitStyle  style;
 Transitions change;   // transitions()
 Look        hands;    // look()
-mailbox::GridPos view{};    // setView(). Not in Values: never stored
+mailbox::GridPos shift{};   // setView(). Not in Values: never stored
 
 // True if every value is in its range. Used for loaded values, which may come
 // from an older firmware.
@@ -91,7 +91,7 @@ bool valid(const Transitions& t) {
 }
 
 bool valid(const Look& l) {
-    return l.lengthPct >= 30 && l.lengthPct <= 100 && l.width >= 2 && l.width <= 30;
+    return l.lengthPct >= 30 && l.lengthPct <= 100 && l.width >= 2 && l.width <= 20;
 }
 
 // Loads one struct from its own key, or `fallback` if it is missing, has another
@@ -121,8 +121,8 @@ bool validZone(const char* tz) {
 
 void writeMailbox() {
     mailbox::Settings s = toMailbox(current);
-    s.viewX = view.x;
-    s.viewY = view.y;
+    s.viewX = shift.x;
+    s.viewY = shift.y;
     mailbox::setSettings(s);
 }
 
@@ -159,14 +159,14 @@ Result setLayout(const uint8_t* rowLengths, uint8_t rowCount) {
     memset(v.rowLengths, 0, sizeof(v.rowLengths));
     memcpy(v.rowLengths, rowLengths, rowCount);
     v.rowCount = rowCount;
-    view = {};
+    shift = {};
     return apply(v);
 }
 
 Result setOrientation(const mailbox::Orientation& orientation) {
     Values v = current;
     v.orientation = orientation;
-    view = {};
+    shift = {};
     return apply(v);   // swapping width and height never changes the number of positions
 }
 
@@ -188,10 +188,12 @@ const Look& look()                 { return hands; }
 
 Result setView(mailbox::GridPos topLeft) {
     if (!onGrid(topLeft)) return ERR_RANGE;
-    view = topLeft;
+    shift = topLeft;
     writeMailbox();
     return OK;
 }
+
+mailbox::GridPos view() { return shift; }
 
 Result setRotation(uint8_t rotation) {
     if (rotation > 3) return ERR_RANGE;
