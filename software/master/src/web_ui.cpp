@@ -1,0 +1,212 @@
+#include "web_ui.h"
+
+#include <Arduino.h>
+#include <DNSServer.h>
+#include <ESPmDNS.h>
+#include <WebServer.h>
+#include <WiFi.h>
+#include "settings.h"
+#include "time_source.h"
+#include "wifi_link.h"
+
+// The files in web/, built into the firmware (platformio.ini, embed_txtfiles).
+extern const char INDEX_HTML[] asm("_binary_web_index_html_start");
+extern const char ZONES_JS[]   asm("_binary_web_zones_js_start");
+
+namespace web_ui {
+
+namespace {
+
+constexpr const char* HOST_NAME    = "kaleidoclock";     // http://kaleidoclock.local
+constexpr const char* OWN_HEADER   = "X-Kaleidoclock";
+constexpr uint8_t     MAX_NETWORKS = 20;
+
+// join() and forget() cut the connection the request came over. So the answer
+// goes out first, and the action follows this much later.
+constexpr uint32_t ACTION_DELAY_MS = 300;
+
+enum Action : uint8_t { ACTION_NONE, ACTION_JOIN, ACTION_FORGET };
+
+WebServer server(80);
+DNSServer dns;
+bool      dnsRuns  = false;
+Action    action   = ACTION_NONE;
+uint32_t  actionMs = 0;
+String    joinSsid;
+String    joinPassword;
+
+// `text` as a JSON string with its quotes. Network names come from strangers:
+// they may contain quotes and control characters.
+String quoted(const char* text) {
+    String out = "\"";
+    for (; *text != '\0'; text++) {
+        const char c = *text;
+        if (c == '"' || c == '\\') { out += '\\'; out += c; }
+        else if (uint8_t(c) < 0x20) { char hex[7]; snprintf(hex, sizeof(hex), "\\u%04x", c); out += hex; }
+        else out += c;
+    }
+    return out + '"';
+}
+
+void sendJson(const String& json) {
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", json);
+}
+
+// --- GET ---
+
+void getPage() {
+    server.sendHeader("Cache-Control", "no-store");   // a new firmware may have a new page
+    server.send_P(200, "text/html; charset=utf-8", INDEX_HTML);
+}
+
+void getZones() {
+    server.send_P(200, "text/javascript; charset=utf-8", ZONES_JS);
+}
+
+const char* stateName() {
+    switch (wifi_link::state()) {
+        case wifi_link::STATE_CONNECTED: return "connected";
+        case wifi_link::STATE_AP:        return "setup";
+        default:                         return "connecting";
+    }
+}
+
+void getState() {
+    String json = "{\"wifi\":\"";
+    json += stateName();
+    json += "\",\"ap\":";
+    json += wifi_link::apOpen() ? "true" : "false";
+    json += ",\"ssid\":" + quoted(wifi_link::ssid());
+    json += ",\"address\":" + quoted(wifi_link::address());
+    json += ",\"zone\":" + quoted(settings::timeZone());
+    time_source::LocalTime t;
+    if (time_source::now(&t)) {
+        char text[32];
+        snprintf(text, sizeof(text), "%04u-%02u-%02u %02u:%02u:%02u", t.year, t.month, t.day, t.hour, t.minute, t.second);
+        json += ",\"time\":" + quoted(text);
+    } else {
+        json += ",\"time\":null";
+    }
+    sendJson(json + "}");
+}
+
+// True if an earlier, stronger entry has the same name: several routers can
+// span one network. The scan result is sorted by strength.
+bool listedBefore(int i) {
+    for (int k = 0; k < i; k++) {
+        if (WiFi.SSID(k) == WiFi.SSID(i)) return true;
+    }
+    return false;
+}
+
+// Starts a scan, or answers with its result. The page asks until it is there.
+void getScan() {
+    const int found = WiFi.scanComplete();
+    if (found < 0) {
+        if (found != WIFI_SCAN_RUNNING) WiFi.scanNetworks(true);   // true: in the background
+        sendJson("{\"running\":true}");
+        return;
+    }
+    String json = "{\"networks\":[";
+    uint8_t listed = 0;
+    for (int i = 0; i < found && listed < MAX_NETWORKS; i++) {
+        if (WiFi.SSID(i).isEmpty() || listedBefore(i)) continue;   // empty: a hidden network
+        if (listed++ > 0) json += ',';
+        json += "{\"ssid\":" + quoted(WiFi.SSID(i).c_str());
+        json += WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? ",\"open\":true}" : ",\"open\":false}";
+    }
+    WiFi.scanDelete();   // the next request scans again
+    sendJson(json + "]}");
+}
+
+// --- POST ---
+
+// False, and answered, if the request does not come from our page (header).
+bool fromOurPage() {
+    if (server.hasHeader(OWN_HEADER)) return true;
+    server.send(403, "text/plain", "forbidden");
+    return false;
+}
+
+void answer(bool ok) { server.send(ok ? 200 : 400, "text/plain", ok ? "ok" : "error"); }
+
+void later(Action a) {
+    action   = a;
+    actionMs = millis();
+}
+
+void postWifi() {
+    if (!fromOurPage()) return;
+    joinSsid     = server.arg("ssid");
+    joinPassword = server.arg("password");
+    const size_t len = joinPassword.length();
+    const bool   ok  = joinSsid.length() > 0 && joinSsid.length() <= wifi_link::MAX_SSID &&
+                       (len == 0 || (len >= wifi_link::MIN_PASSWORD && len <= wifi_link::MAX_PASSWORD));
+    answer(ok);
+    if (ok) later(ACTION_JOIN);
+}
+
+void postForget() {
+    if (!fromOurPage()) return;
+    answer(true);
+    later(ACTION_FORGET);
+}
+
+void postZone() {
+    if (!fromOurPage()) return;
+    answer(settings::setTimeZone(server.arg("zone").c_str()) == settings::OK);
+}
+
+// Every other address. With the AP open: to the page. Phones ask for a known
+// address to test for internet, and open the sign-in page when they end up here.
+void other() {
+    if (!wifi_link::apOpen()) { server.send(404, "text/plain", "not found"); return; }
+    server.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/");
+    server.send(302, "text/plain", "");
+}
+
+void runAction() {
+    if (action == ACTION_NONE || millis() - actionMs < ACTION_DELAY_MS) return;
+    const Action a = action;
+    action = ACTION_NONE;
+    if (a == ACTION_FORGET) wifi_link::forget();
+    if (a == ACTION_JOIN) {
+        wifi_link::join(joinSsid.c_str(), joinPassword.c_str());
+        joinPassword = "";
+    }
+}
+
+// The DNS server runs exactly as long as the AP is open.
+void switchDns() {
+    if (wifi_link::apOpen() == dnsRuns) return;
+    dnsRuns = !dnsRuns;
+    if (dnsRuns) dns.start(53, "*", WiFi.softAPIP());
+    else         dns.stop();
+}
+
+}  // namespace
+
+void begin() {
+    server.on("/", HTTP_GET, getPage);
+    server.on("/zones.js", HTTP_GET, getZones);
+    server.on("/api/state", HTTP_GET, getState);
+    server.on("/api/scan", HTTP_GET, getScan);
+    server.on("/api/wifi", HTTP_POST, postWifi);
+    server.on("/api/forget", HTTP_POST, postForget);
+    server.on("/api/zone", HTTP_POST, postZone);
+    server.onNotFound(other);
+    const char* headers[] = {OWN_HEADER};
+    server.collectHeaders(headers, 1);
+    server.enableDelay(false);   // the control task has its own pause
+    server.begin();
+    if (MDNS.begin(HOST_NAME)) MDNS.addService("http", "tcp", 80);
+}
+
+void poll() {
+    switchDns();
+    server.handleClient();
+    runAction();
+}
+
+}  // namespace web_ui

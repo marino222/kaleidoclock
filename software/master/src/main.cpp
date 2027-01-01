@@ -2,7 +2,7 @@
 //
 // Only connects the modules:
 //   core 0  control task: USB commands -> settings, clock_engine -> mailbox.
-//           Wi-Fi, time, notices
+//           Wi-Fi, time, notices, web page
 //   core 1  Arduino loop(): one frame every 16.7 ms, mailbox -> RS485 and ADDR.
 //           During a slave update: update_tx instead of the frames
 #include <Arduino.h>
@@ -19,6 +19,7 @@
 #include "time_source.h"
 #include "update_tx.h"
 #include "usb_cmd.h"
+#include "web_ui.h"
 #include "wifi_link.h"
 
 namespace {
@@ -41,6 +42,7 @@ void controlTask(void*) {
         wifi_link::poll();
         time_source::poll();
         notice::poll();
+        web_ui::poll();
         vTaskDelay(1);   // 1 ms: lets core 0's idle task run, or its watchdog fires
     }
 }
@@ -57,6 +59,7 @@ void setup() {
     usb_cmd::begin();
     wifi_link::begin();
     time_source::begin();
+    web_ui::begin();
     addr_tx::begin();
     bus_tx::begin();
     clock_animator::begin();

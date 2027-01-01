@@ -15,8 +15,10 @@ constexpr const char* NVS_NAMESPACE = "wifi";
 
 // Every attempt searches all channels, and the AP pauses meanwhile. So with an
 // open AP the attempts are rarer, and there are none while a phone is joined.
+// Except after join(): then the phone waits for the result.
 constexpr uint32_t RETRY_MS         = 15000;
 constexpr uint32_t RETRY_WITH_AP_MS = 60000;
+constexpr uint32_t RETRY_JOIN_MS    = 12000;   // after join(): the user is waiting
 
 char network[MAX_SSID + 1]           = "";   // the stored network
 char networkPassword[MAX_PASSWORD + 1] = "";
@@ -100,6 +102,7 @@ bool apNeeded(uint32_t nowMs) {
 bool attemptDue(uint32_t nowMs) {
     if (network[0] == '\0') return false;
     if (WiFi.scanComplete() == WIFI_SCAN_RUNNING) return false;   // an attempt would end the scan
+    if (joining && nowMs - joinMs < JOIN_TIMEOUT_MS) return nowMs - attemptMs >= RETRY_JOIN_MS;
     if (!apIsOpen) return nowMs - attemptMs >= RETRY_MS;
     return nowMs - attemptMs >= RETRY_WITH_AP_MS && WiFi.softAPgetStationNum() == 0;
 }

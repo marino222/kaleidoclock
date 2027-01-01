@@ -17,7 +17,7 @@ The firmware of the master: an ESP32-S3 that decides what the whole array shows 
 
 The master decides, the slaves draw. The work is split across the two cores:
 
-- **Core 0 decides** and talks to the outside: USB and Wi-Fi, later the web UI. It stores the settings in NVS (the ESP32's key-value store in flash).
+- **Core 0 decides** and talks to the outside: USB, Wi-Fi and the web UI. It stores the settings in NVS (the ESP32's key-value store in flash).
 - **Core 1 sends**, every 16.7 ms. It computes the hand angles for this moment and puts them on the bus. It never waits for core 0.
 
 They meet in the mailbox. Like on the slave, it holds state, not messages: the settings, the current motion, and per node the mode, the widget and the diagnostic mode. Core 1 copies it when it changed.
@@ -28,7 +28,7 @@ They meet in the mailbox. Like on the slave, it holds state, not messages: the s
 flowchart LR
   subgraph core0 [Core 0: decide, nodes by grid position]
     usb_cmd
-    web_ui["web_ui (later)"]
+    web_ui
     wifi_link
     time_source
     notice
@@ -46,14 +46,14 @@ flowchart LR
     update_tx
   end
   USB([USB]) --> usb_cmd
-  Browser([Browser]) -.-> web_ui
+  Browser([Browser]) <--> web_ui
   Router([Router]) <--> wifi_link
   usb_cmd --> wifi_link
-  web_ui -.-> wifi_link
+  web_ui --> wifi_link
   usb_cmd --> settings
   usb_cmd --> clock_engine
   usb_cmd --> widget_engine
-  web_ui -.-> settings
+  web_ui --> settings
   web_ui -.-> clock_engine
   web_ui -.-> widget_engine
   settings <--> NVS[(NVS)]
@@ -90,7 +90,9 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `main.cpp` | Startup, the control task on core 0 and the loop on core 1. Only connects the modules | both | ✅ |
 | `include/board.h` | Pins per board (`esp32s3`, `esp32dev`) | – | ✅ |
 | `usb_cmd` | Text commands over USB → `settings`, `clock_engine`, `widget_engine`. Receives the update image | 0 | ✅ |
-| `web_ui` | The same as `usb_cmd`, from a browser. Calls the same functions | 0 | later |
+| `web_ui` | Serves the web page. So far: Wi-Fi setup and time zone. Later the same as `usb_cmd`, with the same functions | 0 | ✅ |
+| `web/` | The page (`index.html`) and the time zone table (`zones.js`), built into the firmware | – | ✅ |
+| `tools/gen_zones.py` | Generates `zones.js` from the time zone data of a Linux PC | – | ✅ |
 | `wifi_link` | Joins the home network. Opens its own access point for the setup if that fails. Keeps the passwords | 0 | ✅ |
 | `time_source` | Sets the system clock via NTP, with the time zone | 0 | ✅ |
 | `notice` | Decides which hint is on the displays: how to join the access point, "No Wi-Fi", "No time" | 0 | ✅ |
@@ -153,9 +155,11 @@ The clock has no keyboard. To learn the home network, it opens its own Wi-Fi, th
 
 So a new router password needs no USB: unplug the clock, plug it in and wait 3 minutes.
 
+A phone that joins the access point opens the setup page by itself. At home the page is at `http://kaleidoclock.local`. It has no login: everyone in the home network can change the settings, but no page shows a password.
+
 - **Passwords:** every clock makes its own random access point password at the first start. It and the home Wi-Fi password are in NVS, not encrypted. Only the displays show the first one, nothing shows the second one.
 - **Time:** from `pool.ntp.org`, once per hour. The clock has no battery, so after a power cut the time is unknown until the first answer.
-- **Time zone:** a POSIX TZ line. It contains the summer time rules, so the change needs no code.
+- **Time zone:** a POSIX TZ line. It contains the summer time rules, so the change needs no code. The page translates the browser's time zone into this line.
 
 Details are in the headers: [`wifi_link.h`](src/wifi_link.h), [`time_source.h`](src/time_source.h), [`notice.h`](src/notice.h).
 

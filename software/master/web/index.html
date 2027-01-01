@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kaleidoclock</title>
+<style>
+  :root { color-scheme: dark; --line: #3a3d44; --accent: #ffa500; --muted: #a0a4ad; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 26rem; padding: 1.5rem 1rem 3rem; background: #15171b; color: #eceef2;
+         font: 1rem/1.5 system-ui, sans-serif; }
+  h1 { font-size: 1.4rem; margin: 0 0 1rem; }
+  h2 { font-size: 1.05rem; margin: 2rem 0 .5rem; }
+  p { margin: .5rem 0; }
+  .muted { color: var(--muted); font-size: .9rem; }
+  #time { font-size: 2.2rem; font-variant-numeric: tabular-nums; }
+  label { display: block; margin: .8rem 0 .2rem; }
+  input, select, button { width: 100%; min-height: 2.8rem; padding: 0 .8rem; font: inherit; color: inherit;
+                          background: #1f2228; border: 1px solid var(--line); border-radius: .5rem; }
+  button { cursor: pointer; margin-top: 1rem; }
+  button.main { background: var(--accent); border-color: var(--accent); color: #15171b; font-weight: 600; }
+  button:disabled { opacity: .5; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .check { display: flex; gap: .5rem; align-items: center; }
+  .check input { width: 1.2rem; min-height: 1.2rem; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Kaleidoclock</h1>
+<div id="time">--:--:--</div>
+<p id="status" role="status">Connecting to the clock …</p>
+
+<h2>Wi-Fi</h2>
+<form id="join">
+  <label for="network">Network</label>
+  <select id="network"><option value="">Searching …</option></select>
+  <div id="otherBox" hidden>
+    <label for="other">Name of the network</label>
+    <input id="other" maxlength="32" autocapitalize="none" autocorrect="off" spellcheck="false">
+  </div>
+  <label for="password">Password</label>
+  <input id="password" type="password" maxlength="63" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off">
+  <label class="check"><input id="show" type="checkbox"> Show password</label>
+  <p class="muted">The clock needs a 2.4 GHz network.</p>
+  <button class="main">Connect</button>
+</form>
+<button id="forget" hidden>Forget Wi-Fi</button>
+
+<h2><label for="zone">Time zone</label></h2>
+<select id="zone"></select>
+<p id="zoneNote" class="muted"></p>
+
+<script src="/zones.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const OTHER = "\n";                 // no network can have this name
+const JOIN_TIMEOUT = 35000;         // the clock gives up after 30 s (wifi_link.h)
+
+const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const posixOf = {};
+for (const [posix, names] of Object.entries(ZONES)) for (const n of names.split(" ")) posixOf[n] = posix;
+
+let state = null;       // the last answer of /api/state
+let joinStart = 0;      // when "Connect" was pressed, 0 = not waiting
+let joinName = "";
+let joinFailed = false;
+
+const post = (path, values) => fetch(path, {
+  method: "POST", headers: { "X-Kaleidoclock": "1" }, body: new URLSearchParams(values)
+}).then(r => { if (!r.ok) throw new Error(r.status); });
+
+// --- State, asked again and again. The phone may lose the clock for a moment
+//     when its access point changes the channel: then the next answer counts.
+
+async function refresh() {
+  try {
+    const r = await fetch("/api/state", { signal: AbortSignal.timeout(4000) });
+    state = await r.json();
+    draw();
+  } catch { $("status").textContent = "No answer from the clock. Trying again …"; }
+  setTimeout(refresh, 1000);
+}
+
+function draw() {
+  $("time").textContent = state.time ? state.time.slice(11) : "--:--:--";
+  $("forget").hidden = !state.ssid;
+  if (joinStart && state.wifi === "connected" && state.ssid === joinName) joinStart = 0;
+  if (joinStart && Date.now() - joinStart > JOIN_TIMEOUT) { joinStart = 0; joinFailed = true; }
+  $("join").querySelector("button").disabled = joinStart > 0;
+  $("status").textContent = statusText();
+  drawZone();
+}
+
+function statusText() {
+  if (joinStart) return `Connecting to "${joinName}" …`;
+  if (state.wifi === "connected") {
+    const at = `Connected to "${state.ssid}". The clock's address: http://${state.address}`;
+    return state.ap ? `${at} – join your own Wi-Fi again to open it.` : at;
+  }
+  if (joinFailed) return `Could not connect to "${joinName}". Check the password and try again.`;
+  return state.ssid ? `Looking for "${state.ssid}" …` : "Choose your Wi-Fi.";
+}
+
+// --- Wi-Fi ---
+
+async function scan() {
+  try {
+    const r = await (await fetch("/api/scan")).json();
+    if (r.running) { setTimeout(scan, 1500); return; }
+    const list = $("network");
+    list.replaceChildren(...r.networks.map(n => new Option(n.open ? `${n.ssid} (open)` : n.ssid, n.ssid)),
+                         new Option("Other network …", OTHER));
+    if (state?.ssid && r.networks.some(n => n.ssid === state.ssid)) list.value = state.ssid;
+    list.onchange();
+  } catch { setTimeout(scan, 3000); }
+}
+
+$("network").onchange = () => { $("otherBox").hidden = $("network").value !== OTHER; };
+$("show").onchange = () => { $("password").type = $("show").checked ? "text" : "password"; };
+
+$("join").onsubmit = async event => {
+  event.preventDefault();
+  const name = $("network").value === OTHER ? $("other").value : $("network").value;
+  const password = $("password").value;
+  if (!name) { $("status").textContent = "Choose a network first."; return; }
+  if (password && password.length < 8) { $("status").textContent = "The password needs at least 8 characters."; return; }
+  try {
+    await post("/api/zone", { zone: posixOf[$("zone").value] });
+    await post("/api/wifi", { ssid: name, password });
+    joinName = name; joinStart = Date.now(); joinFailed = false;
+    draw();
+  } catch { $("status").textContent = "The clock refused this. Try again."; }
+};
+
+// The first press asks, the second one does it. Phones block confirm() on a sign-in page.
+$("forget").onclick = async () => {
+  const b = $("forget");
+  if (!b.dataset.sure) {
+    b.dataset.sure = "1"; b.textContent = "Press again to erase the Wi-Fi";
+    setTimeout(() => { delete b.dataset.sure; b.textContent = "Forget Wi-Fi"; }, 4000);
+    return;
+  }
+  try { await post("/api/forget", {}); } catch { /* the connection may end before the answer */ }
+};
+
+// --- Time zone ---
+
+$("zone").append(...Object.keys(posixOf).sort().map(n => new Option(n.replaceAll("_", " "), n)));
+
+let zoneShown = "";     // the clock's zone as last drawn
+function drawZone() {
+  if (state.zone === zoneShown) return;
+  zoneShown = state.zone;
+  // A new clock: suggest the browser's zone. It is sent together with the Wi-Fi.
+  const suggest = !state.ssid || posixOf[browserZone] === state.zone;
+  const name = suggest && posixOf[browserZone] ? browserZone : (ZONES[state.zone] || "").split(" ")[0];
+  $("zone").value = name;
+  $("zoneNote").textContent = name ? "" : `Set by hand: ${state.zone}`;
+}
+$("zone").onchange = async () => {
+  try { await post("/api/zone", { zone: posixOf[$("zone").value] }); $("zoneNote").textContent = "Saved."; }
+  catch { $("zoneNote").textContent = "Not saved. Try again."; }
+};
+
+refresh();
+scan();
+</script>
+</body>
+</html>
