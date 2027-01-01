@@ -12,11 +12,11 @@ using mailbox::Segment;
 // One hand: where it is, how fast it turns, and the segment it runs.
 struct Hand {
     float   angle;       // degrees, 0..360
-    float   speed;       // degrees per second, + = clockwise. 0 during and after TO_ANGLE
+    float   speed;       // degrees per second, + = clockwise. 0 during and after TO_ANGLE and LINE_UP
     int8_t  segment;     // index of the running segment, -1 = none yet
     int32_t delayMs;     // how late the motion arrived: added to every start time
     // Captured when the running segment started:
-    float   fromAngle;   // TO_ANGLE: angle at the start
+    float   fromAngle;   // TO_ANGLE, LINE_UP: angle at the start
     float   travel;      // TO_ANGLE: degrees to turn, signed, with direction and extra turns
     float   fromSpeed;   // AT_SPEED: speed at the start
 };
@@ -47,8 +47,51 @@ float bounce(float p) {      // reaches the target, bounces back three times, sm
     p -= 2.625f / d;                    return n * p * p + 0.984375f;
 }
 
+// Speed rises from 0 to 1 as 3x^2 - 2x^3, without a corner. This is the way
+// covered until x. At x = 1: half of what constant speed would cover.
+float rampWay(float x) { return x * x * x * (1 - x / 2); }
+
+// Speeds up during `up`, then constant speed, brakes during `down` (shares of
+// the time, up + down <= 1).
+float upAndDown(float p, float up, float down) {
+    const float way = 1 - (up + down) / 2;      // at top speed 1
+    if (p < up)        return up * rampWay(p / up) / way;
+    if (p <= 1 - down) return (p - up / 2) / way;
+    return 1 - down * rampWay((1 - p) / down) / way;
+}
+
+constexpr float SWING_BACK_AT = 0.8f;    // share of the time until the farthest point
+constexpr float SWING_WAY     = 0.05f;   // how far past the target, share of the way
+constexpr float HIT_AT        = 0.7f;    // share of the time until the first hit
+constexpr float BOUNCE1_TIME  = 0.18f, BOUNCE1_WAY = 0.05f;
+constexpr float BOUNCE2_TIME  = 0.12f, BOUNCE2_WAY = 0.022f;
+
+float feel(const mailbox::Feel& f, float p) {
+    if (p <= 0) return 0;
+    if (p >= 1) return 1;
+    const float u = f.speedUp / 100.0f;
+    const float d = f.ending == mailbox::ENDING_BOUNCE ? 0 : f.brake / 100.0f;
+    const float sum  = u + d + (1 - u) * (1 - d);   // the last part: constant speed
+    const float up   = u / sum;
+    const float down = d / sum;
+
+    if (f.ending == mailbox::ENDING_SWING) {
+        if (p < SWING_BACK_AT) return (1 + SWING_WAY) * upAndDown(p / SWING_BACK_AT, up, down);
+        return 1 + SWING_WAY * (1 - easeInOut((p - SWING_BACK_AT) / (1 - SWING_BACK_AT)));
+    }
+    if (f.ending == mailbox::ENDING_BOUNCE) {
+        if (p < HIT_AT) return upAndDown(p / HIT_AT, up, down);
+        float x = (p - HIT_AT) / BOUNCE1_TIME;
+        if (x < 1) return 1 - BOUNCE1_WAY * 4 * x * (1 - x);
+        x = (p - HIT_AT - BOUNCE1_TIME) / BOUNCE2_TIME;
+        return 1 - BOUNCE2_WAY * 4 * x * (1 - x);
+    }
+    return upAndDown(p, up, down);
+}
+
 float curve(mailbox::Curve c, float p) {
     switch (c) {
+        case mailbox::CURVE_FEEL:        return feel(motion->feel, p);
         case mailbox::CURVE_EASE_IN_OUT: return easeInOut(p);
         case mailbox::CURVE_BOUNCE:      return bounce(p);
         default:                         return p;   // linear, and curves this build does not know
@@ -70,6 +113,25 @@ float travelFor(const Segment& s, float from) {
         case mailbox::DIRECTION_CCW: return ccw - turn;
         default:                     return cw <= 180 ? cw + turn : ccw - turn;   // shortest
     }
+}
+
+// Degrees the shortest way, -180..180.
+float shortest(float deg) {
+    deg = wrap(deg);
+    return deg > 180 ? deg - 360 : deg;
+}
+
+constexpr float JOIN_TIME = 0.35f;   // LINE_UP: share of the time to join the line, and to leave it
+
+// Where a hand of a LINE_UP segment is at p, from the angle `from`. The line
+// turns all the time. The hand closes its distance to it, stays on it for a
+// while, and leaves it towards its target. So nothing stops in between.
+float lineUp(const Segment& s, float line, float from, float p) {
+    const float turn = 360.0f * s.extraTurns * (s.direction == mailbox::DIRECTION_CCW ? -1 : 1);
+    float beside = 0;                // the hand's distance to the line
+    if (p < JOIN_TIME)     beside = shortest(from - line) * (1 - easeInOut(p / JOIN_TIME));
+    if (p > 1 - JOIN_TIME) beside = shortest(s.value - line) * easeInOut((p - 1 + JOIN_TIME) / JOIN_TIME);
+    return line + turn * curve(s.curve, p) + beside;
 }
 
 // The segments count in ms (millis()), the hands move in µs. Both from esp_timer.
@@ -101,7 +163,8 @@ int8_t activeSegment(const mailbox::HandMotion& hm, int32_t delayMs, int64_t now
     return active;
 }
 
-void stepHand(Hand& h, const mailbox::HandMotion& hm, int64_t nowUs, float dt) {
+// line: this hand's Motion::lineDeg.
+void stepHand(Hand& h, const mailbox::HandMotion& hm, float line, int64_t nowUs, float dt) {
     const int8_t active = activeSegment(hm, h.delayMs, nowUs);
 
     // A new segment starts from wherever the hand is now.
@@ -121,8 +184,12 @@ void stepHand(Hand& h, const mailbox::HandMotion& hm, int64_t nowUs, float dt) {
     }
 
     const Segment& s = hm.segments[active];
-    const float    p = curve(s.curve, progress(s.startMs + h.delayMs, s.durationMs, nowUs));
-    if (s.kind == mailbox::SEGMENT_TO_ANGLE) {
+    const float    time = progress(s.startMs + h.delayMs, s.durationMs, nowUs);
+    const float    p    = curve(s.curve, time);
+    if (s.kind == mailbox::SEGMENT_LINE_UP) {
+        h.speed = 0;
+        h.angle = wrap(lineUp(s, line, h.fromAngle, time));
+    } else if (s.kind == mailbox::SEGMENT_TO_ANGLE) {
         h.speed = 0;
         h.angle = wrap(h.fromAngle + h.travel * p);
     } else {                                   // SEGMENT_AT_SPEED: the curve shapes the ramp
@@ -133,7 +200,9 @@ void stepHand(Hand& h, const mailbox::HandMotion& hm, int64_t nowUs, float dt) {
 
 void stepLevels(Levels& l, const mailbox::Fade& f, int32_t delayMs, int64_t nowUs) {
     const float p = progress(f.startMs + delayMs, f.durationMs, nowUs);
-    l.level12 = l.from12 + (f.level12 - l.from12) * p;
+    const float show = f.showMs > 0 ? progress(f.showStartMs + delayMs, f.showMs, nowUs) : 0;
+    const float from12 = l.from12 + (255 - l.from12) * show;
+    l.level12 = from12 + (f.level12 - from12) * p;
     l.level3  = l.from3  + (f.level3  - l.from3)  * p;
 }
 
@@ -185,7 +254,7 @@ void step(int64_t nowUs) {
         for (uint8_t k = 0; k < mailbox::HANDS; k++) {
             Hand& h = hands[i][k];
             if (motion == nullptr) h.angle = wrap(h.angle + h.speed * dt);
-            else                   stepHand(h, motion->hands[i][k], nowUs, dt);
+            else                   stepHand(h, motion->hands[i][k], motion->lineDeg[k], nowUs, dt);
         }
         // Late by the same time as hand 1, so the fade ends with the movement.
         if (motion != nullptr) stepLevels(levels[i], motion->fades[i], hands[i][0].delayMs, nowUs);

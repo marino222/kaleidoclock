@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include "mailbox.h"
+#include "transitions.h"
 
 // Clock mode: decides what the hands do and when. Core 0.
 //
@@ -9,7 +10,8 @@
 //
 // Three motions:
 //   time   the digits (digits.h). Runs after power-on. Each minute change
-//          starts early and ends exactly at second 0. Between them the hands rest
+//          starts early and ends exactly at second 0. Between them the hands rest.
+//          transitions.h has the ways there, settings::transitions() the choice
 //   wave   test pattern: shows ramps, sync and orientation in one movement
 //   move   all hands to fixed angles
 // wave and move are for tests. They run until showTime() or a restart.
@@ -28,12 +30,19 @@ const protocol::ClockInitData& look();
 // writes the look to every node again and restarts the current motion.
 // Shows the time: prepares the next minute change, and turns the hands straight
 // to the right time within 3 s when it jumps (first NTP answer, time zone) or
-// when the digit style changes (settings::setDigitStyle).
+// when the digit style changes (settings::setDigitStyle). Writes the look again
+// when it changes (settings::setLook).
 void poll();
 
 // Back to the time after wave() or move(). Time unknown, or grid not exactly
 // digits::COLUMNS x ROWS: the hands stay where they are.
 void showTime();
+
+// Shows a transition: the hands go back one minute and come forward again with
+// it. If a minute change is running or comes too soon, they wait for it, or it
+// takes this transition. Ends a wave or a move.
+// False if the clock shows no time (see showTime).
+bool play(transitions::Transition t);
 
 // The node at `pos` back to the clock, e.g. after a widget. Writes its look
 // again: CLOCK_INIT also switches the mode. Its hands are already right, they

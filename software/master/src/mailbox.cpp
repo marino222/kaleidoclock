@@ -121,6 +121,12 @@ void setDiagMode(GridPos pos, uint8_t mode) {
     if (store(shared.grid[i].diagMode, mode)) pending.nodes.set(i);
 }
 
+bool showsWidget(GridPos pos) {
+    Guard g;
+    const int i = indexOf(pos);
+    return i >= 0 && shared.grid[i].mode == MODE_WIDGET;
+}
+
 void getShown(Shown& out) {
     Guard g;
     out = shownNow;

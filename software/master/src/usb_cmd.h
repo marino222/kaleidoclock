@@ -23,6 +23,13 @@
 //   move 90 180 [ms curve]  all hands to 90 and 180 degrees
 //   time                    back to the time
 //   style closed            digits closed (third hand) or mechanical (two hands)
+//   transitions turn line   which ones may run at the minute change: direct turn
+//                           oppose line right centre. Only one: always that one
+//   change 8 50 50 smooth   seconds, speeding up and braking (0..100 each), and
+//                           the ending: smooth swing bounce
+//   play line               shows a transition now
+//   look ffffff 000000 90 10  color of the hands and the background, length in %,
+//                           width in px
 //   view 6 0                development: the array shows the grid from x = 6, y = 0
 //                           on. Not stored (settings::setView)
 //

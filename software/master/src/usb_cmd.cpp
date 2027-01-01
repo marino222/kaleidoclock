@@ -5,8 +5,10 @@
 #include <string.h>
 #include <esp_log.h>
 #include "clock_engine.h"
+#include "color.h"
 #include "settings.h"
 #include "time_source.h"
+#include "transitions.h"
 #include "widget_engine.h"
 #include "update_tx.h"
 #include "wifi_link.h"
@@ -203,6 +205,47 @@ void cmdStyle() {
     else                                                         Serial.println("error syntax");
 }
 
+// transitions <name> <name> ...
+void cmdTransitions() {
+    settings::Transitions t = settings::transitions();
+    t.ticked = 0;
+    for (const char* word = next(); word != nullptr; word = next()) {
+        transitions::Transition one;
+        if (!transitions::fromName(word, &one)) { Serial.println("error syntax"); return; }
+        t.ticked |= 1 << one;
+    }
+    reply(settings::setTransitions(t));
+}
+
+// change <seconds> <speed up> <brake> <ending>
+void cmdChange() {
+    settings::Transitions t = settings::transitions();
+    if (!parseByte(next(), &t.durationS) || !parseByte(next(), &t.feel.speedUp) ||
+        !parseByte(next(), &t.feel.brake) || !transitions::fromName(next(), &t.feel.ending)) {
+        Serial.println("error syntax");
+        return;
+    }
+    reply(settings::setTransitions(t));
+}
+
+// play <name>
+void cmdPlay() {
+    transitions::Transition t;
+    if (!transitions::fromName(next(), &t)) { Serial.println("error syntax"); return; }
+    Serial.println(clock_engine::play(t) ? "ok" : "error no time");
+}
+
+// look <hands> <background> <length %> <width px>
+void cmdLook() {
+    settings::Look l{};
+    if (!color::parse(next(), &l.handColor) || !color::parse(next(), &l.backColor) ||
+        !parseByte(next(), &l.lengthPct) || !parseByte(next(), &l.width)) {
+        Serial.println("error syntax");
+        return;
+    }
+    reply(settings::setLook(l));
+}
+
 // view x y
 void cmdView() {
     mailbox::GridPos pos;
@@ -351,6 +394,16 @@ void cmdInfo() {
                   v.orientation.pos0Last ? "last" : "first",
                   v.rotation, v.brightnessPct, v.repeatS);
     Serial.printf(" | style %s", settings::digitStyle() == settings::STYLE_CLOSED ? "closed" : "mechanical");
+    const settings::Transitions& t = settings::transitions();
+    Serial.print(" | transitions");
+    for (uint8_t i = 0; i < transitions::COUNT; i++) {
+        if (t.ticked >> i & 1) Serial.printf(" %s", transitions::name(transitions::Transition(i)));
+    }
+    Serial.printf(" | change %u %u %u %s", t.durationS, t.feel.speedUp, t.feel.brake, transitions::name(t.feel.ending));
+    char hands[7], back[7];
+    color::toHex(settings::look().handColor, hands);
+    color::toHex(settings::look().backColor, back);
+    Serial.printf(" | look %s %s %u %u", hands, back, settings::look().lengthPct, settings::look().width);
     printWifi();
     printTime();
     Serial.println();
@@ -372,6 +425,10 @@ void runLine(char* text) {
     else if (strcmp(cmd, "time") == 0)       cmdTime();
     else if (strcmp(cmd, "view") == 0)       cmdView();
     else if (strcmp(cmd, "style") == 0)      cmdStyle();
+    else if (strcmp(cmd, "transitions") == 0) cmdTransitions();
+    else if (strcmp(cmd, "change") == 0)     cmdChange();
+    else if (strcmp(cmd, "play") == 0)       cmdPlay();
+    else if (strcmp(cmd, "look") == 0)       cmdLook();
     else if (strcmp(cmd, "diag") == 0)       cmdDiag();
     else if (strcmp(cmd, "text") == 0)       cmdText();
     else if (strcmp(cmd, "clock") == 0)      cmdClock();

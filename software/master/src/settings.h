@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include "mailbox.h"
+#include "transitions.h"
 
 // The user's settings. Core 0 only.
 //
@@ -72,6 +73,31 @@ enum DigitStyle : uint8_t {
 };
 Result     setDigitStyle(DigitStyle style);
 DigitStyle digitStyle();
+
+// The minute change. Own NVS key, not for core 1. clock_engine reads it before
+// every change. ERR_RANGE: nothing ticked, or a value outside its range.
+struct Transitions {
+    uint8_t       ticked;       // bit n = transitions::Transition n. Several: a random one each
+                                // time. Only one: always this one
+    uint8_t       durationS;    // 3..20 s, for the whole change
+    mailbox::Feel feel;
+};
+constexpr Transitions DEFAULT_TRANSITIONS = {(1 << transitions::COUNT) - 1, 8,
+                                             {50, 50, mailbox::ENDING_SMOOTH}};
+Result             setTransitions(const Transitions& transitions);
+const Transitions& transitions();
+
+// How the hands look, the same for all of them. Own NVS key, not for core 1.
+// clock_engine notices a change.
+struct Look {
+    uint16_t handColor;         // RGB565, as in protocol::ClockInitData
+    uint16_t backColor;
+    uint8_t  lengthPct;         // 30..100 % of the face radius
+    uint8_t  width;             // 2..30 px
+};
+constexpr Look DEFAULT_LOOK = {0xFFFF, 0x0000, 90, 10};
+Result      setLook(const Look& look);
+const Look& look();
 
 // True if `pos` lies on the current grid. For the commands that name a node.
 bool onGrid(mailbox::GridPos pos);

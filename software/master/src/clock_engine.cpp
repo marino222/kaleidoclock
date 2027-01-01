@@ -6,6 +6,7 @@
 #include "digits.h"
 #include "settings.h"
 #include "time_source.h"
+#include "transitions.h"
 
 namespace clock_engine {
 
@@ -13,12 +14,10 @@ namespace {
 
 using mailbox::Segment;
 
-// The look of every node: two equal white hands on black, so the lines of a
-// digit run on from dial to dial.
-constexpr protocol::ClockInitData LOOK = {0xFFFF, 0xFFFF, 0x0000, 90, 90, 10, 10};
-
-constexpr uint32_t TRANSITION_MS = 8000;    // a minute change, ready at second 0
 constexpr uint32_t JUMP_MS       = 3000;    // straight to a time that is already right
+constexpr uint32_t SHORTEST_MS   = 1000;    // a minute change that was noticed late
+constexpr uint32_t REPLAY_BACK_MS = 1000;   // play(): back to the minute before
+constexpr uint32_t REPLAY_REST_MS = 500;    // and a short rest there
 
 constexpr float    WAVE_STEP_DEG  = 45;     // offset between neighbouring grid positions
 constexpr uint32_t WAVE_SETTLE_MS = 1000;   // turning to the offsets
@@ -37,10 +36,21 @@ mailbox::Curve moveCurve = mailbox::CURVE_LINEAR;
 
 settings::DigitStyle style = settings::STYLE_MECHANICAL;   // the style of the hands now
 
+// The look every node gets. Both hands are equal, so the lines of a digit run
+// on from dial to dial.
+protocol::ClockInitData nodeLook;
+
 // The time the hands show or are on their way to.
 bool    hasTarget    = false;
 uint8_t targetHour   = 0;
 uint8_t targetMinute = 0;
+
+// Minute changes and play().
+transitions::Transition last    = transitions::DIRECT;   // the one that ran last
+transitions::Transition wanted  = transitions::DIRECT;   // by play(), if hasWanted
+bool                    hasWanted = false;
+bool                    isBack    = false;   // play() has shown the minute before
+uint32_t                restsAtMs = 0;       // when the current movement ends
 
 uint8_t gridWidth  = 0;
 uint8_t gridHeight = 0;
@@ -67,12 +77,26 @@ void forEachPosition(Fn fn) {
 
 // Hands 1 and 2 fully visible, hand 3 hidden. For the test motions.
 void hideThird(uint32_t ms) {
-    for (mailbox::Fade& f : motion.fades) f = {255, 0, millis(), ms};
+    for (mailbox::Fade& f : motion.fades) f = {255, 0, millis(), ms, 0, 0};
 }
 
+// The user's look for the nodes. True if it changed.
+bool readLook() {
+    const settings::Look& l = settings::look();
+    const protocol::ClockInitData now = {l.handColor, l.handColor, l.backColor,
+                                         l.lengthPct, l.lengthPct, l.width, l.width};
+    if (memcmp(&now, &nodeLook, sizeof(now)) == 0) return false;
+    nodeLook = now;
+    return true;
+}
+
+// Not to nodes with a widget: it would switch them back to the clock. They get
+// the look from clockAt().
 void writeLook() {
     for (uint8_t y = 0; y < gridHeight; y++) {
-        for (uint8_t x = 0; x < gridWidth; x++) mailbox::setClockInit({x, y}, LOOK);
+        for (uint8_t x = 0; x < gridWidth; x++) {
+            if (!mailbox::showsWidget({x, y})) mailbox::setClockInit({x, y}, nodeLook);
+        }
     }
 }
 
@@ -116,50 +140,88 @@ void buildMove(bool brake) {
     mailbox::setMotion(motion);
 }
 
-// Every hand the shortest way to its place in the target time. The fade runs
-// along with the movement and ends with it.
+// All hands to their place in the time hour:minute, within ms.
 // brake: as in buildMove().
-void buildTime(uint32_t ms, bool brake) {
-    const uint32_t now   = millis();
-    const uint32_t start = brake ? now + BRAKE_MS : now;
-    const bool closed = style == settings::STYLE_CLOSED;
+void buildTime(uint8_t hour, uint8_t minute, transitions::Transition t, uint32_t ms, bool brake) {
+    const uint32_t now    = millis();
+    const uint32_t start  = brake ? now + BRAKE_MS : now;
+    const bool     closed = style == settings::STYLE_CLOSED;
     memset(&motion, 0, sizeof(motion));
+    motion.feel = settings::transitions().feel;
+    memcpy(motion.lineDeg, transitions::LINE_DEG, sizeof(motion.lineDeg));
     forEachPosition([&](uint8_t x, uint8_t y, mailbox::HandMotion* hands) {
-        const digits::Dial dial  = digits::at(targetHour, targetMinute, x, y);
+        const digits::Dial dial  = digits::at(hour, minute, x, y);
         const bool         third = closed && dial.hasThird;
         const float        deg[mailbox::HANDS] = {float(dial.deg1), float(dial.deg2),
                                                   float(third ? dial.deg3 : dial.deg1)};
-        motion.fades[y * gridWidth + x] = {uint8_t(closed && dial.unused ? 0 : 255),
-                                           uint8_t(third ? 255 : 0), start, ms};
+        const transitions::Plan plan = transitions::plan(t, {x, y}, gridWidth, gridHeight, deg,
+                                                         closed && dial.unused ? 0 : 255, third ? 255 : 0,
+                                                         start, ms);
+        motion.fades[y * gridWidth + x] = plan.fade;
         for (uint8_t k = 0; k < mailbox::HANDS; k++) {
             Segment* s = hands[k].segments;
             uint8_t  n = 0;
             if (brake) s[n++] = atSpeed(0, now, BRAKE_MS, mailbox::CURVE_EASE_IN_OUT);
-            s[n] = toAngle(deg[k], start, ms, mailbox::CURVE_EASE_IN_OUT);
+            s[n] = plan.segments[k];
         }
     });
     mailbox::setMotion(motion);
+    restsAtMs = start + ms;
+}
+
+bool rests() { return int32_t(millis() - restsAtMs) >= 0; }
+
+// play() without waiting for the next minute: back to the minute before, then
+// forward again with the wanted transition. Only if all of it ends before the
+// next minute change begins in `freeMs`. Otherwise the minute change takes it.
+void replay(uint32_t freeMs, uint32_t durationMs) {
+    if (!rests()) return;
+    if (!isBack) {
+        if (freeMs < REPLAY_BACK_MS + REPLAY_REST_MS + durationMs) return;
+        const uint16_t before = (targetHour * 60 + targetMinute + 24 * 60 - 1) % (24 * 60);
+        buildTime(before / 60, before % 60, transitions::DIRECT, REPLAY_BACK_MS, false);
+        restsAtMs += REPLAY_REST_MS;
+        isBack = true;
+        return;
+    }
+    buildTime(targetHour, targetMinute, wanted, durationMs, false);
+    isBack    = false;
+    hasWanted = false;
 }
 
 // Starts a movement when the hands should show another time than they do.
-// The last TRANSITION_MS of a minute already belong to the next one.
+// The last seconds of a minute, as long as a minute change takes, already
+// belong to the next one.
 void followTime(bool brake) {
     if (gridWidth != digits::COLUMNS || gridHeight != digits::ROWS) return;
-    time_source::LocalTime want;
+    time_source::LocalTime now, next;
     uint32_t minuteAt;
-    if (!time_source::nextMinute(&want, &minuteAt)) return;   // time unknown: the hands rest
+    // Time unknown: the hands rest
+    if (!time_source::nextMinute(&next, &minuteAt) || !time_source::now(&now)) return;
 
-    const uint32_t leftMs = minuteAt - millis();
-    uint32_t       ms     = leftMs > JUMP_MS ? leftMs : JUMP_MS;   // ends at second 0, or a bit late after a jump
-    if (leftMs > TRANSITION_MS) {
-        if (!time_source::now(&want)) return;
-        ms = JUMP_MS;
+    const uint32_t durationMs = settings::transitions().durationS * 1000;
+    const int32_t  leftMs     = int32_t(minuteAt - millis());
+    const bool     changing   = leftMs <= int32_t(durationMs);
+    const time_source::LocalTime& want = changing ? next : now;
+
+    if (hasTarget && want.hour == targetHour && want.minute == targetMinute) {
+        if (hasWanted && !changing) replay(leftMs - durationMs, durationMs);
+        return;
     }
-    if (hasTarget && want.hour == targetHour && want.minute == targetMinute) return;
+    // One minute further, as usual? Anything else is a jump.
+    const bool oneStep = hasTarget && changing && now.hour == targetHour && now.minute == targetMinute;
     hasTarget    = true;
+    isBack       = false;
     targetHour   = want.hour;
     targetMinute = want.minute;
-    buildTime(ms, brake);
+    if (!oneStep) {
+        const uint32_t ms = changing && leftMs > int32_t(JUMP_MS) ? leftMs : JUMP_MS;
+        buildTime(targetHour, targetMinute, transitions::DIRECT, ms, brake);
+        return;
+    }
+    last      = hasWanted ? wanted : transitions::pick(settings::transitions().ticked, last, esp_random());
+    hasWanted = false;
+    buildTime(targetHour, targetMinute, last, leftMs > int32_t(SHORTEST_MS) ? leftMs : SHORTEST_MS, brake);
 }
 
 // True while the wave turns the hands: the next motion has to brake first.
@@ -179,17 +241,17 @@ bool readGridSize() {
 void begin() {
     readGridSize();
     style = settings::digitStyle();
+    readLook();
     writeLook();
 }
 
-const protocol::ClockInitData& look() { return LOOK; }
+const protocol::ClockInitData& look() { return nodeLook; }
 
 void poll() {
-    const bool resized = readGridSize();
-    if (resized) {
-        writeLook();
-        hasTarget = false;
-    }
+    const bool resized  = readGridSize();
+    const bool newLook  = readLook();
+    if (resized) hasTarget = false;
+    if (resized || newLook) writeLook();
     if (settings::digitStyle() != style) {
         style     = settings::digitStyle();
         hasTarget = false;   // the same time again, in the other style
@@ -208,15 +270,25 @@ void showTime() {
     followTime(brake);
 }
 
+bool play(transitions::Transition t) {
+    if (t >= transitions::COUNT) return false;
+    if (running != RUNNING_TIME) showTime();
+    if (!hasTarget) return false;
+    wanted    = t;
+    hasWanted = true;
+    return true;
+}
+
 bool clockAt(mailbox::GridPos pos) {
     if (!settings::onGrid(pos)) return false;
-    mailbox::setClockInit(pos, LOOK);
+    mailbox::setClockInit(pos, nodeLook);
     return true;
 }
 
 bool wave(float degPerS, uint32_t rampMs, mailbox::Curve curve) {
     if (fabsf(degPerS) > MAX_SPEED || rampMs > MAX_MS) return false;
     const bool withOffset = running != RUNNING_WAVE;
+    hasWanted = false;
     running   = RUNNING_WAVE;
     waveSpeed = degPerS;
     buildWave(degPerS, rampMs, curve, withOffset);
@@ -226,6 +298,7 @@ bool wave(float degPerS, uint32_t rampMs, mailbox::Curve curve) {
 bool move(float deg1, float deg2, uint32_t ms, mailbox::Curve curve) {
     if (deg1 < 0 || deg1 >= 360 || deg2 < 0 || deg2 >= 360 || ms > MAX_MS) return false;
     const bool brake = turning();
+    hasWanted  = false;
     running    = RUNNING_MOVE;
     moveDeg[0] = deg1;
     moveDeg[1] = deg2;

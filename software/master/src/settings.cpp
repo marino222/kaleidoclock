@@ -66,11 +66,15 @@ constexpr const char* NVS_NAMESPACE = "clock72";
 constexpr const char* NVS_KEY       = "values";
 constexpr const char* NVS_KEY_ZONE  = "zone";
 constexpr const char* NVS_KEY_STYLE = "style";
+constexpr const char* NVS_KEY_TRANSITIONS = "transitions";
+constexpr const char* NVS_KEY_LOOK  = "look";
 
 Preferences nvs;
 Values      current;
 char        zone[MAX_TIME_ZONE + 1];
 DigitStyle  style;
+Transitions change;   // transitions()
+Look        hands;    // look()
 mailbox::GridPos view{};    // setView(). Not in Values: never stored
 
 // True if every value is in its range. Used for loaded values, which may come
@@ -79,6 +83,35 @@ bool valid(const Values& v) {
     uint8_t w, h;
     return gridSize(v.rowLengths, v.rowCount, v.orientation.rowsVertical, &w, &h) == OK &&
            v.rotation <= 3 && v.brightnessPct <= 100 && v.repeatS >= 1 && v.repeatS <= 60;
+}
+
+bool valid(const Transitions& t) {
+    return t.ticked != 0 && t.ticked < (1 << transitions::COUNT) && t.durationS >= 3 && t.durationS <= 20 &&
+           t.feel.speedUp <= 100 && t.feel.brake <= 100 && t.feel.ending <= mailbox::ENDING_BOUNCE;
+}
+
+bool valid(const Look& l) {
+    return l.lengthPct >= 30 && l.lengthPct <= 100 && l.width >= 2 && l.width <= 30;
+}
+
+// Loads one struct from its own key, or `fallback` if it is missing, has another
+// size or a value outside its range.
+template <typename T>
+T load(const char* key, const T& fallback) {
+    T loaded{};
+    const bool found = nvs.getBytesLength(key) == sizeof(T) &&
+                       nvs.getBytes(key, &loaded, sizeof(T)) == sizeof(T);
+    return (found && valid(loaded)) ? loaded : fallback;
+}
+
+// Checks and stores one struct. Unchanged: no flash write.
+template <typename T>
+Result storeIfNew(const char* key, T& target, const T& value) {
+    if (!valid(value)) return ERR_RANGE;
+    if (memcmp(&target, &value, sizeof(T)) == 0) return OK;   // no padding: only bytes
+    target = value;
+    nvs.putBytes(key, &target, sizeof(T));
+    return OK;
 }
 
 bool validZone(const char* tz) {
@@ -108,10 +141,9 @@ Result apply(const Values& v) {
 
 void begin() {
     nvs.begin(NVS_NAMESPACE, false);
-    Values loaded{};
-    const bool found = nvs.getBytesLength(NVS_KEY) == sizeof(Values) &&
-                       nvs.getBytes(NVS_KEY, &loaded, sizeof(loaded)) == sizeof(Values);
-    current = (found && valid(loaded)) ? loaded : DEFAULTS;
+    current = load(NVS_KEY, DEFAULTS);
+    change  = load(NVS_KEY_TRANSITIONS, DEFAULT_TRANSITIONS);
+    hands   = load(NVS_KEY_LOOK, DEFAULT_LOOK);
     if (!nvs.isKey(NVS_KEY_ZONE) || nvs.getString(NVS_KEY_ZONE, zone, sizeof(zone)) == 0 || !validZone(zone)) {
         strlcpy(zone, DEFAULT_TIME_ZONE, sizeof(zone));
     }
@@ -147,6 +179,12 @@ Result setDigitStyle(DigitStyle newStyle) {
 }
 
 DigitStyle digitStyle() { return style; }
+
+Result             setTransitions(const Transitions& t) { return storeIfNew(NVS_KEY_TRANSITIONS, change, t); }
+const Transitions& transitions()                        { return change; }
+
+Result      setLook(const Look& l) { return storeIfNew(NVS_KEY_LOOK, hands, l); }
+const Look& look()                 { return hands; }
 
 Result setView(mailbox::GridPos topLeft) {
     if (!onGrid(topLeft)) return ERR_RANGE;

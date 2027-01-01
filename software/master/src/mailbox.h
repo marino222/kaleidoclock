@@ -84,8 +84,9 @@ constexpr uint8_t MAX_SEGMENTS = 4;
 enum SegmentKind : uint8_t {
     SEGMENT_NONE     = 0,   // unused. The segments after it are ignored too
     SEGMENT_TO_ANGLE = 1,   // value = target angle. durationMs = the way there. Stays at the target
-    SEGMENT_AT_SPEED = 2    // value = speed in degrees per second, + = clockwise. durationMs = the ramp
+    SEGMENT_AT_SPEED = 2,   // value = speed in degrees per second, + = clockwise. durationMs = the ramp
                             // from the current speed. Keeps turning until the next segment starts
+    SEGMENT_LINE_UP  = 3    // like TO_ANGLE, but on the way all hands form one turning line (Motion::lineDeg)
 };
 
 // Maps progress 0..1 to position. May go past 1 and come back (bounce).
@@ -93,10 +94,26 @@ enum SegmentKind : uint8_t {
 enum Curve : uint8_t {
     CURVE_LINEAR      = 0,
     CURVE_EASE_IN_OUT = 1,
-    CURVE_BOUNCE      = 2
+    CURVE_BOUNCE      = 2,
+    CURVE_FEEL        = 3    // adjustable: Motion::feel
 };
 
-// SEGMENT_TO_ANGLE only.
+// How a movement with CURVE_FEEL ends.
+enum Ending : uint8_t {
+    ENDING_SMOOTH = 0,       // stands still at the target
+    ENDING_SWING  = 1,       // turns a bit too far and comes back
+    ENDING_BOUNCE = 2        // hits the target like a stop and bounces off twice. Does not brake before
+};
+
+// The user's feel for the minute change. 0 = at once, 100 = as soft as possible.
+// Both 0: constant speed. Both 100: half the time speeding up, half braking.
+struct Feel {
+    uint8_t speedUp;         // 0..100
+    uint8_t brake;           // 0..100
+    Ending  ending;
+};
+
+// SEGMENT_TO_ANGLE. In SEGMENT_LINE_UP the line turns that way.
 enum Direction : uint8_t {
     DIRECTION_SHORTEST = 0,
     DIRECTION_CW       = 1,
@@ -111,7 +128,8 @@ struct Segment {
     SegmentKind kind;
     Curve       curve;
     Direction   direction;   // SEGMENT_TO_ANGLE only
-    uint8_t     extraTurns;  // SEGMENT_TO_ANGLE only: full turns on top of the way to the target
+    uint8_t     extraTurns;  // SEGMENT_TO_ANGLE: full turns on top of the way to the target.
+                             // SEGMENT_LINE_UP: full turns of the line
     float       value;       // degrees, or degrees per second (see SegmentKind)
     uint32_t    startMs;     // absolute: millis(), the same clock on both cores. Wraps after
                              // 49 days: compare as int32_t(now - startMs), valid within 24 days
@@ -133,6 +151,8 @@ struct Fade {
     uint8_t  level3;       // hand 3
     uint32_t startMs;      // as in Segment
     uint32_t durationMs;   // 0 = at once
+    uint32_t showStartMs;  // before that, hands 1 and 2 can become fully visible, so that a black
+    uint32_t showMs;       // dial takes part in the movement. showMs 0 = no
 };
 
 // The whole motion, ~15 KB. A new motion starts from the current angles and
@@ -144,6 +164,8 @@ struct Fade {
 struct Motion {
     HandMotion hands[MAX_GRID][HANDS];
     Fade       fades[MAX_GRID];
+    Feel       feel;       // for CURVE_FEEL
+    float      lineDeg[HANDS];   // for SEGMENT_LINE_UP: where each hand's line starts and ends, in degrees
 };
 
 // --- CORE 1'S COPY ---
@@ -185,6 +207,9 @@ void setWidgetInit(GridPos pos, const protocol::WidgetInitData& init);  // also 
 // Ignored if elementId >= elementCount of the node's widget.
 void setElementContent(GridPos pos, uint8_t elementId, const uint8_t* data, uint8_t len);
 void setDiagMode(GridPos pos, uint8_t mode);
+
+// True if the node at `pos` is in widget mode.
+bool showsWidget(GridPos pos);
 
 // The other direction, for the replica in the web UI: where the hands were in
 // the last frame, by grid index.

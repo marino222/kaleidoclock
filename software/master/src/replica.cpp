@@ -5,6 +5,7 @@
 #include <Arduino.h>
 #include <lwip/sockets.h>
 #include "clock_engine.h"
+#include "color.h"
 #include "mailbox.h"
 #include "settings.h"
 
@@ -74,19 +75,17 @@ bool send(Viewer& v, const char* text, size_t length) {
     return true;
 }
 
-// RGB565 as on the slave -> RGB888 for the page.
-unsigned long rgb888(uint16_t c) {
-    const uint32_t r = c >> 11, g = (c >> 5) & 63, b = c & 31;
-    return (r * 255 / 31) << 16 | (g * 255 / 63) << 8 | b * 255 / 31;
-}
-
 // Lengths in % of the face radius, widths in px of the 240 px display.
 size_t writeLook() {
     const protocol::ClockInitData& h = look.hands;
+    char back[7], color1[7], color2[7];
+    color::toHex(h.bgColor, back);
+    color::toHex(h.hand1Color, color1);
+    color::toHex(h.hand2Color, color2);
     return snprintf(message, sizeof(message),
-                    "event: look\ndata: {\"width\":%u,\"height\":%u,\"back\":\"#%06lx\","
-                    "\"colors\":[\"#%06lx\",\"#%06lx\"],\"lengths\":[%u,%u],\"widths\":[%u,%u]}\n\n",
-                    look.width, look.height, rgb888(h.bgColor), rgb888(h.hand1Color), rgb888(h.hand2Color),
+                    "event: look\ndata: {\"width\":%u,\"height\":%u,\"back\":\"#%s\","
+                    "\"colors\":[\"#%s\",\"#%s\"],\"lengths\":[%u,%u],\"widths\":[%u,%u]}\n\n",
+                    look.width, look.height, back, color1, color2,
                     h.hand1LengthPct, h.hand2LengthPct, h.hand1Thickness, h.hand2Thickness);
 }
 
