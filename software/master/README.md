@@ -110,7 +110,7 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `web_api` | What the page can read and set: transitions, look, display, arrangement, tests. Calls the same functions as `usb_cmd` | 0 | ✅ |
 | `replica` | Sends the finished angles to every open web page (at most two), 20 times per second. The page draws the whole clock from them, live | 0 | ✅ |
 | `master_update` | Writes a new master firmware into the unused firmware slot and switches to it | 0 | ✅ |
-| `web/` | The page (`index.html`) and the time zone table (`zones.js`), built into the firmware | – | ✅ |
+| `web/` | The page (`index.html`): the live clock in the middle, the settings in panels next to it, light and dark. And the time zone table (`zones.js`). Both are built into the firmware | – | ✅ |
 | `tools/gzip_web.py` | Compresses `web/` before every build | – | ✅ |
 | `tools/gen_zones.py` | Generates `zones.js` from the time zone data of a Linux PC | – | ✅ |
 | `wifi_link` | Joins the home network. Opens its own access point for the setup if that fails. Keeps the passwords | 0 | ✅ |
