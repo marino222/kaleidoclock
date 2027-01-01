@@ -26,6 +26,8 @@ Getting 60 FPS was more difficult than anticipated. One frame has 240 × 240 pix
 
 The result was about 87 FPS.
 
+Later the hands became longer and wider, and a third one was added. Rotating the finished image then took 8 ms per hand, too long for three. Now the slave calculates each pixel of the hand directly, with whole numbers only. Two hands take less than 11 ms.
+
 ## Small packets, and one for all nodes
 
 My first test packet had 31 bytes and was meant for one node. For 72 nodes at 60 FPS that would be 134 kB/s, but the RS485 bus carries only 100 kB/s at 1 Mbaud. The bus would have been full before reaching 72 nodes.
