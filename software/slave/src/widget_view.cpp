@@ -65,10 +65,20 @@ struct Text {
     }
 };
 
+// ELEMENT_BAR: the frame. It covers the same box with every content.
+Box measureBar(const protocol::WidgetElement& e) {
+    const uint8_t w = e.params[0];
+    const uint8_t h = e.params[1];
+    if (w < protocol::MIN_BAR_SIZE || h < protocol::MIN_BAR_SIZE) return Box{};
+    return Box{int16_t(e.x - w / 2), int16_t(e.y - h / 2), w, h};
+}
+
 // The box an element covers with this content. Empty if it draws nothing:
-// unknown type, or no content yet. Sets the element's font on the buffer.
+// unknown type, or no content yet. Sets a text's font on the buffer.
 Box measure(const protocol::WidgetElement& e, const mailbox::ElementContent& c) {
-    if (e.type != protocol::ELEMENT_TEXT || c.len == 0) return Box{};
+    if (c.len == 0) return Box{};
+    if (e.type == protocol::ELEMENT_BAR) return measureBar(e);
+    if (e.type != protocol::ELEMENT_TEXT) return Box{};
 
     frame->setFont(fontFor(e.params[0]));
     const int16_t h = frame->fontHeight();
@@ -91,11 +101,22 @@ Box measure(const protocol::WidgetElement& e, const mailbox::ElementContent& c) 
 
 // ---- Drawing ----
 
+// The frame, 1 px of gap, then the filled part from the left.
+void drawBar(const protocol::WidgetElement& e, const Box& b, uint8_t percent) {
+    if (percent > 100) percent = 100;
+    frame->drawRect(b.x, b.y, b.w, b.h, e.color);
+    frame->fillRect(b.x + 2, b.y + 2, (b.w - 4) * percent / 100, b.h - 4, e.color);
+}
+
 // Draws one element into the frame buffer and returns its box. Pixels around
 // the characters are left alone, so overlapping elements stay visible.
 Box drawElement(const protocol::WidgetElement& e, const mailbox::ElementContent& c) {
     const Box b = measure(e, c);                  // also sets the font
     if (b.empty()) return b;
+    if (e.type == protocol::ELEMENT_BAR) {
+        drawBar(e, b, c.data[0]);
+        return b;
+    }
 
     frame->setTextDatum(textdatum_t::top_left);   // (x, y) of drawString() = top left of the box
     frame->setTextColor(e.color);                 // no background colour: see-through

@@ -12,6 +12,7 @@ The firmware of the master: an ESP32-S3 that decides what the whole array shows 
 - [Firmware update of the slaves](#firmware-update-of-the-slaves)
 - [USB commands](#usb-commands)
 - [Build and flash](#build-and-flash)
+- [Update over Wi-Fi](#update-over-wi-fi)
 
 ## Overview
 
@@ -29,6 +30,7 @@ flowchart LR
   subgraph core0 [Core 0: decide, nodes by grid position]
     usb_cmd
     web_ui
+    master_update
     wifi_link
     time_source
     notice
@@ -50,6 +52,8 @@ flowchart LR
   Router([Router]) <--> wifi_link
   usb_cmd --> wifi_link
   web_ui --> wifi_link
+  web_ui -- firmware --> master_update
+  master_update --> FLASH([unused firmware slot])
   usb_cmd --> settings
   usb_cmd --> clock_engine
   usb_cmd --> widget_engine
@@ -91,6 +95,7 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `include/board.h` | Pins per board (`esp32s3`, `esp32dev`) | – | ✅ |
 | `usb_cmd` | Text commands over USB → `settings`, `clock_engine`, `widget_engine`. Receives the update image | 0 | ✅ |
 | `web_ui` | Serves the web page. So far: Wi-Fi setup and time zone. Later the same as `usb_cmd`, with the same functions | 0 | ✅ |
+| `master_update` | Writes a new master firmware into the unused firmware slot and switches to it | 0 | ✅ |
 | `web/` | The page (`index.html`) and the time zone table (`zones.js`), built into the firmware | – | ✅ |
 | `tools/gen_zones.py` | Generates `zones.js` from the time zone data of a Linux PC | – | ✅ |
 | `wifi_link` | Joins the home network. Opens its own access point for the setup if that fails. Keeps the passwords | 0 | ✅ |
@@ -211,3 +216,22 @@ pio test -d software/master -e native              # unit tests on the PC
 ```
 
 The same binary works on any array: the layout is a setting, not a build option. The two dev boards use an RS485 breakout. The pins are in `board.h`.
+
+## Update over Wi-Fi
+
+After the first flash over USB, the master takes new firmware over Wi-Fi:
+
+```
+pio run -d software/master -e esp32dev_ota -t upload    # or esp32s3_ota
+```
+
+The upload needs the clock's own password, the one of the access point. Put it into `software/master/ota_password.ini`. Git ignores this file:
+
+```
+[ota]
+password = <the clock's password>
+```
+
+The PC sends the image to the clock's web server. The master writes it into the unused one of its two firmware slots, checks it and restarts. If anything fails, the running firmware stays. Meanwhile all displays show "Updating master" and a progress bar.
+
+A new firmware with broken Wi-Fi can't be updated this way any more. Then USB is the rescue.

@@ -13,6 +13,8 @@
 //   POST /api/wifi    ssid, password -> wifi_link::join()
 //   POST /api/forget  -> wifi_link::forget()
 //   POST /api/zone    POSIX TZ line -> settings::setTimeZone()
+//   POST /api/update  a new master firmware -> master_update. Not from the page:
+//                     sent by PlatformIO, with the clock's password (X-Password)
 // At home also under http://kaleidoclock.local.
 // The page finds the browser's time zone and translates it into the TZ line.
 // The master only ever sees the TZ line.
@@ -30,7 +32,7 @@ namespace web_ui {
 void begin();
 
 // Handles at most one request. A slow browser can hold up core 0 for a moment,
-// never core 1. Called in the control task loop.
+// never core 1. An update runs completely inside one call. Called in the control task loop.
 void poll();
 
 }  // namespace web_ui

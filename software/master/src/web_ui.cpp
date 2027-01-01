@@ -5,6 +5,7 @@
 #include <ESPmDNS.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include "master_update.h"
 #include "settings.h"
 #include "time_source.h"
 #include "wifi_link.h"
@@ -19,13 +20,14 @@ namespace {
 
 constexpr const char* HOST_NAME    = "kaleidoclock";     // http://kaleidoclock.local
 constexpr const char* OWN_HEADER   = "X-Kaleidoclock";
+constexpr const char* PASSWORD_HEADER = "X-Password";   // master update only
 constexpr uint8_t     MAX_NETWORKS = 20;
 
-// join() and forget() cut the connection the request came over. So the answer
+// join(), forget() and a reboot cut the connection the request came over. So the answer
 // goes out first, and the action follows this much later.
 constexpr uint32_t ACTION_DELAY_MS = 300;
 
-enum Action : uint8_t { ACTION_NONE, ACTION_JOIN, ACTION_FORGET };
+enum Action : uint8_t { ACTION_NONE, ACTION_JOIN, ACTION_FORGET, ACTION_REBOOT };
 
 WebServer server(80);
 DNSServer dns;
@@ -158,6 +160,32 @@ void postZone() {
     answer(settings::setTimeZone(server.arg("zone").c_str()) == settings::OK);
 }
 
+// The server calls this for every piece of the image, before postUpdate().
+// The whole upload runs inside one server.handleClient().
+void receiveUpdate() {
+    HTTPRaw& raw = server.raw();
+    switch (raw.status) {
+        case RAW_START:
+            if (server.hasHeader(OWN_HEADER)) {
+                master_update::begin(server.header(PASSWORD_HEADER).c_str(), server.clientContentLength());
+            }
+            break;
+        case RAW_WRITE:   master_update::write(raw.buf, raw.currentSize); break;
+        case RAW_ABORTED: master_update::cancel(); break;
+        default:          break;
+    }
+}
+
+void postUpdate() {
+    if (!fromOurPage()) return;
+    if (!master_update::finish()) {
+        server.send(400, "text/plain", String("error: ") + master_update::error() + "\n");
+        return;
+    }
+    server.send(200, "text/plain", "ok, restarting\n");
+    later(ACTION_REBOOT);
+}
+
 // Every other address. With the AP open: to the page. Phones ask for a known
 // address to test for internet, and open the sign-in page when they end up here.
 void other() {
@@ -170,6 +198,7 @@ void runAction() {
     if (action == ACTION_NONE || millis() - actionMs < ACTION_DELAY_MS) return;
     const Action a = action;
     action = ACTION_NONE;
+    if (a == ACTION_REBOOT) ESP.restart();
     if (a == ACTION_FORGET) wifi_link::forget();
     if (a == ACTION_JOIN) {
         wifi_link::join(joinSsid.c_str(), joinPassword.c_str());
@@ -195,9 +224,10 @@ void begin() {
     server.on("/api/wifi", HTTP_POST, postWifi);
     server.on("/api/forget", HTTP_POST, postForget);
     server.on("/api/zone", HTTP_POST, postZone);
+    server.on("/api/update", HTTP_POST, postUpdate, receiveUpdate);
     server.onNotFound(other);
-    const char* headers[] = {OWN_HEADER};
-    server.collectHeaders(headers, 1);
+    const char* headers[] = {OWN_HEADER, PASSWORD_HEADER};
+    server.collectHeaders(headers, 2);
     server.enableDelay(false);   // the control task has its own pause
     server.begin();
     if (MDNS.begin(HOST_NAME)) MDNS.addService("http", "tcp", 80);

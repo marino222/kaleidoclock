@@ -46,7 +46,7 @@ namespace protocol {
 
 // Bump on every change to this file that changes bytes on the wire
 // (see software/README.md).
-constexpr uint8_t PROTOCOL_VERSION    = 7;
+constexpr uint8_t PROTOCOL_VERSION    = 8;
 
 constexpr uint8_t FRAME_DELIMITER     = 0x00;
 constexpr uint8_t GLOBAL_BROADCAST_ID = 0xFF; // targetNode value for all nodes
@@ -156,7 +156,8 @@ static_assert(sizeof(ClockInitData) == 10, "ClockInitData must be 10 bytes");
 // it does not know, so an older slave still draws the rest of the widget.
 enum ElementType : uint8_t {
     ELEMENT_NONE = 0,       // empty slot, draws nothing
-    ELEMENT_TEXT = 1        // params: [0] TextFont, [1] TextAlign. Content: UTF-8 text
+    ELEMENT_TEXT = 1,       // params: [0] TextFont, [1] TextAlign. Content: UTF-8 text
+    ELEMENT_BAR  = 2        // params: [0] width, [1] height, in pixels. Content: see below
 };
 
 // Fonts for ELEMENT_TEXT, by size. The slave maps each one to a font it has,
@@ -179,6 +180,11 @@ enum TextAlign : uint8_t {
 // Text content: UTF-8, no 0 at the end. The slave's fonts cover ASCII,
 // Latin-1 (degree sign, umlauts, ...) and the euro sign. MAX_WIDGET_DATA
 // counts bytes: an umlaut or the degree sign takes 2, the euro sign 3.
+
+// Bar: a frame that fills from the left, in the element's color. (x, y) is its
+// centre. Content: 1 byte, 0..100 percent. Larger values count as 100.
+// Smaller than MIN_BAR_SIZE in one direction: draws nothing.
+constexpr uint8_t MIN_BAR_SIZE = 6;     // frame 1 px, gap 1 px, at least 2 px to fill
 
 // One element of a widget. The same 10 bytes for every type.
 struct WidgetElement {

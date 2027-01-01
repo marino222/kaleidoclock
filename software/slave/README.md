@@ -72,7 +72,7 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `renderer` | Decides what is on screen and calls the matching view. Owns the display and the frame buffer, and lends both to the views | 1 |
 | `status_view` | Draws the text screens: update, version error, no address, diagnostics, waiting | 1 |
 | `clock_face` | Draws the clock hands | 1 |
-| `widget_view` | Draws a widget: the elements from `WIDGET_INIT`, their content from `WIDGET_UPDATE`. So far only `ELEMENT_TEXT` | 1 |
+| `widget_view` | Draws a widget: the elements from `WIDGET_INIT`, their content from `WIDGET_UPDATE`. Two kinds so far: text (`ELEMENT_TEXT`) and bar (`ELEMENT_BAR`) | 1 |
 | `backlight` | PWM on GPIO21, brightness from `CMD_DISPLAY` | 1 |
 | `diagnostics` | Counters `lost` and `skipped` for the diagnostic screen. Written on core 0, read on core 1 | 0 |
 

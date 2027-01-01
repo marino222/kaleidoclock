@@ -1,5 +1,6 @@
 #include "widget_engine.h"
 
+#include <stdio.h>
 #include <string.h>
 #include "settings.h"
 
@@ -15,6 +16,14 @@ constexpr uint8_t  CENTRE = 120;      // middle of the 240 x 240 display, after 
 // titled: the value stays near the middle, where the round display is widest.
 constexpr uint8_t TITLE_Y = 88;
 constexpr uint8_t VALUE_Y = 125;
+
+// progress: the same places as on the slave's update screen (status_view.cpp).
+constexpr uint8_t LINE_1_Y   = 64;
+constexpr uint8_t LINE_2_Y   = 94;
+constexpr uint8_t BAR_Y      = 134;   // centre of the bar
+constexpr uint8_t BAR_WIDTH  = 140;
+constexpr uint8_t BAR_HEIGHT = 16;
+constexpr uint8_t PERCENT_Y  = 164;
 
 // Characters, not bytes: a UTF-8 continuation byte (10xxxxxx) belongs to the
 // character before it. "22°C" is 5 bytes but 4 characters.
@@ -70,6 +79,28 @@ bool titled(mailbox::GridPos pos, const char* title, const char* value) {
     mailbox::setWidgetInit(pos, init);
     setContent(pos, 0, title);
     setContent(pos, 1, value);
+    return true;
+}
+
+bool progress(mailbox::GridPos pos, const char* line1, const char* line2, uint8_t percent) {
+    if (!settings::onGrid(pos) || strlen(line1) > protocol::MAX_WIDGET_DATA ||
+        strlen(line2) > protocol::MAX_WIDGET_DATA) return false;
+
+    protocol::WidgetInitData init{};
+    init.bgColor      = BLACK;
+    init.elementCount = 4;
+    init.elements[0]  = centred(LINE_1_Y, WHITE, protocol::FONT_MEDIUM);
+    init.elements[1]  = centred(LINE_2_Y, WHITE, protocol::FONT_MEDIUM);
+    init.elements[2]  = {protocol::ELEMENT_BAR, CENTRE, BAR_Y, WHITE, {BAR_WIDTH, BAR_HEIGHT}};
+    init.elements[3]  = centred(PERCENT_Y, GREY, protocol::FONT_SMALL);
+    mailbox::setWidgetInit(pos, init);
+
+    char number[8];
+    snprintf(number, sizeof(number), "%u %%", percent);
+    setContent(pos, 0, line1);
+    setContent(pos, 1, line2);
+    mailbox::setElementContent(pos, 2, &percent, 1);
+    setContent(pos, 3, number);
     return true;
 }
 

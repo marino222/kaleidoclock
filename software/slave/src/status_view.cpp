@@ -59,12 +59,14 @@ constexpr int VERSION_Y     =  66;   // diagnostic and waiting screen
 constexpr int COUNTER_WIDTH = 150;   // px. Pads the line with background, so a shorter number
                                      // overwrites a longer one without clearing the screen
 
-// Update screen: the bar sits below the centre, the percent below the bar.
+// Update screen: the bar sits below the centre, the percent below the bar. The
+// master shows its own update in the same layout (widget_engine, progress()).
 constexpr int BAR_WIDTH   = 140;
 constexpr int BAR_HEIGHT  = 16;
 constexpr int BAR_Y       = 6;       // top edge, px below the centre
 constexpr int PERCENT_Y   = 44;
-constexpr int TITLE_Y     = -26;
+constexpr int TITLE_1_Y   = -56;     // two lines: one is too wide for the round display
+constexpr int TITLE_2_Y   = -26;
 constexpr int RESULT_Y    = 16;
 
 // One counter line, drawn over the old one. Yellow if above 0, so a bad node stands out.
@@ -142,7 +144,8 @@ void drawUpdate(const mailbox::UpdateStatus& status) {
     screen->setFont(&fonts::Font4);
     screen->setTextDatum(middle_center);
     screen->setTextColor(TFT_WHITE, TFT_BLACK);
-    screen->drawString("Update", cx, cy + TITLE_Y);
+    screen->drawString("Updating", cx, cy + TITLE_1_Y);
+    screen->drawString("displays", cx, cy + TITLE_2_Y);
 
     // The result word below the title. Green: waits for the install. Red: needs a new try.
     const char* result = nullptr;

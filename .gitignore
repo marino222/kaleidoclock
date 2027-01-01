@@ -30,6 +30,7 @@ artifacts/
 # ---- PlatformIO / C++ (Slave_Firmware) ----
 .pio/
 .pioenvs/
+ota_password.ini
 .piolibdeps/
 *.elf
 *.bin

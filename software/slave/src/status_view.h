@@ -22,7 +22,7 @@ void drawDiagnostics(const mailbox::NodeAddress& address, uint32_t lost, uint32_
 void updateCounters(uint32_t lost, uint32_t skipped);
 void drawWaiting();                                       // "...", the firmware version below
 
-// Update screen: "Update", then a progress bar, "ready", "failed" or "too big".
+// Update screen: "Updating displays", then a progress bar, "ready", "failed" or "too big".
 void drawUpdate(const mailbox::UpdateStatus& status);
 // Redraws only the bar and the percent, in place. Call while drawUpdate() shows
 // UPDATE_RECEIVING.

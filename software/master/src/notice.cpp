@@ -42,12 +42,21 @@ Kind wanted() {
     return wifi == wifi_link::STATE_CONNECTED ? KIND_NO_TIME : KIND_NO_WIFI;
 }
 
+uint8_t nodesFor(Kind kind) {
+    switch (kind) {
+        case KIND_NONE:     return 0;
+        case KIND_SETUP:    return 3;
+        case KIND_UPDATING: return gridWidth * gridHeight;
+        default:            return 1;
+    }
+}
+
 // On a grid with fewer nodes the last texts are missing: widget_engine refuses
 // a position outside the grid.
 void show(Kind kind) {
     for (uint8_t n = 0; n < usedNodes; n++) clock_engine::clockAt(nodeAt(n));
     shown     = kind;
-    usedNodes = kind == KIND_NONE ? 0 : kind == KIND_SETUP ? 3 : 1;
+    usedNodes = nodesFor(kind);
     switch (kind) {
         case KIND_SETUP:
             widget_engine::titled(nodeAt(0), "Wi-Fi",    wifi_link::apName());
@@ -57,7 +66,7 @@ void show(Kind kind) {
         case KIND_CONNECTED: widget_engine::titled(nodeAt(0), "Connected", wifi_link::address()); break;
         case KIND_NO_WIFI:   widget_engine::text(nodeAt(0), "No Wi-Fi"); break;
         case KIND_NO_TIME:   widget_engine::text(nodeAt(0), "No time");  break;
-        case KIND_UPDATING:  widget_engine::text(nodeAt(0), "Updating"); break;
+        case KIND_UPDATING:  break;   // masterProgress() fills the nodes
         case KIND_NONE:      break;
     }
 }
@@ -83,8 +92,15 @@ void poll() {
     if (kind != shown) show(kind);
 }
 
-void masterUpdate(bool running) {
-    show(running ? KIND_UPDATING : KIND_NONE);   // after an error poll() decides again
+void masterProgress(uint8_t percent) {
+    if (shown != KIND_UPDATING) show(KIND_UPDATING);
+    for (uint8_t n = 0; n < usedNodes; n++) {
+        widget_engine::progress(nodeAt(n), "Updating", "master", percent);
+    }
+}
+
+void masterFailed() {
+    show(KIND_NONE);   // poll() decides again
 }
 
 }  // namespace notice
