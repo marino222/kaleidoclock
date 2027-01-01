@@ -39,6 +39,8 @@ struct Settings {
     uint8_t               gridHeight;
     protocol::DisplayData display;      // rotation and PWM duty, ready for CMD_DISPLAY
     uint8_t               repeatS;      // repeat period P in seconds
+    uint8_t               viewX;        // development: shifts what every node shows, see
+    uint8_t               viewY;        // settings::setView(). Normally 0, 0
 };
 
 // --- NODES ---

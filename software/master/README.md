@@ -9,6 +9,7 @@ The firmware of the master: an ESP32-S3 that decides what the whole array shows 
 - [Data flow](#data-flow)
 - [Grid and orientation](#grid-and-orientation)
 - [Wi-Fi and time](#wi-fi-and-time)
+- [Showing the time](#showing-the-time)
 - [Firmware update of the slaves](#firmware-update-of-the-slaves)
 - [USB commands](#usb-commands)
 - [Build and flash](#build-and-flash)
@@ -35,6 +36,7 @@ flowchart LR
     time_source
     notice
     sysclock[(system clock)]
+    digits
     clock_engine
     widget_engine
     settings
@@ -63,7 +65,8 @@ flowchart LR
   settings <--> NVS[(NVS)]
   wifi_link --> time_source
   time_source --> sysclock
-  sysclock -.-> clock_engine
+  sysclock --> clock_engine
+  digits --> clock_engine
   wifi_link --> notice
   time_source --> notice
   notice -- hints --> widget_engine
@@ -102,7 +105,8 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `time_source` | Sets the system clock via NTP, with the time zone | 0 | ✅ |
 | `notice` | Decides which hint is on the displays: how to join the access point, "No Wi-Fi", "No time" | 0 | ✅ |
 | `settings` | The user's settings: layout, orientation, rotation, brightness, repeat period, time zone. Loads them from NVS at boot, stores every change at once | 0 | ✅ |
-| `clock_engine` | Clock mode: decides **what** the hands do and **when**, and writes it as a motion into the mailbox, plus the clock look of every node. v1: `move` and the wave test pattern. Later: the digits at every minute | 0 | ✅ |
+| `clock_engine` | Clock mode: decides **what** the hands do and **when**, and writes it as a motion into the mailbox, plus the clock look of every node. Shows the time. `move` and the wave are for tests | 0 | ✅ |
+| `digits` | The shapes of the digits: where both hands of a dial point | 0 | ✅ |
 | `widget_engine` | Widget mode: builds the widget of one node: elements, where they sit on the display, fonts, texts | 0 | ✅ |
 | `mailbox` | Hand-over between the cores. Holds state, not messages | both | ✅ |
 | `clock_animator` | Clock mode: computes **where** every hand is **now**, from the motion. Holds the last position when a motion ends | 1 | ✅ |
@@ -168,6 +172,15 @@ A phone that joins the access point opens the setup page by itself. At home the 
 
 Details are in the headers: [`wifi_link.h`](src/wifi_link.h), [`time_source.h`](src/time_source.h), [`notice.h`](src/notice.h).
 
+## Showing the time
+
+The time needs a grid of 8 x 3. On any other grid the hands rest.
+
+- **Minute change:** the movement starts 8 s early and ends at second 0. In between the hands rest.
+- **Jump:** after power-on or a new time zone, the hands go straight to the right time within 3 s.
+
+To test it on the 2x2: `layout 3 3 3 3 3 3 3 3` makes it a corner of the full grid, `view 6 0` moves it to the last digit.
+
 ## Firmware update of the slaves
 
 The image comes over USB with its CRC32 (`u <size> <crc>`, sent by [`software/slave/tools/bus_update.py`](../slave/tools/bus_update.py)). Core 0 receives it into 4 KB blocks on the heap, while core 1 keeps sending the clock. This needs PSRAM: the image has 125 KB, and next to Wi-Fi a classic ESP32 has only ~50 KB left. It answers `error memory`.
@@ -196,6 +209,8 @@ One line per command, one reply line. Every setting is stored in NVS at once. Th
 | `diag 1 0 1` / `diag all 0` | Diagnostic screen on or off, for the node at x = 1, y = 0 or for all |
 | `text 1 0 22°C` | Text widget at x = 1, y = 0 |
 | `clock 1 0` | That node back to the clock |
+| `time` | Back to the time after `wave` or `move` |
+| `view 6 0` | Development: a small array shows another part of a large grid, here from x = 6, y = 0 on. Not stored |
 | `wifi "name" "password"` | Joins this Wi-Fi. Open network: `""` |
 | `forget` | Erases the stored Wi-Fi and opens the access point |
 | `zone CET-1CEST,M3.5.0,M10.5.0/3` | Time zone as a POSIX TZ line |

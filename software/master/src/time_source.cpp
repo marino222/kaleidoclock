@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <string.h>
+#include <sys/time.h>
 #include <time.h>
 #include <Arduino.h>
 #include <esp_sntp.h>
@@ -38,6 +39,14 @@ void applyZone() {
     tzset();
 }
 
+// Applies the zone and the summer time.
+LocalTime toLocal(time_t unixTime) {
+    struct tm t;
+    localtime_r(&unixTime, &t);
+    return {uint16_t(t.tm_year + 1900), uint8_t(t.tm_mon + 1), uint8_t(t.tm_mday),
+            uint8_t(t.tm_hour), uint8_t(t.tm_min), uint8_t(t.tm_sec)};
+}
+
 }  // namespace
 
 void begin() {
@@ -59,10 +68,20 @@ void poll() {
 bool now(LocalTime* out) {
     const time_t unixTime = time(nullptr);
     if (unixTime < EARLIEST_VALID) return false;
-    struct tm t;
-    localtime_r(&unixTime, &t);   // applies the zone and the summer time
-    *out = {uint16_t(t.tm_year + 1900), uint8_t(t.tm_mon + 1), uint8_t(t.tm_mday),
-            uint8_t(t.tm_hour), uint8_t(t.tm_min), uint8_t(t.tm_sec)};
+    *out = toLocal(unixTime);
+    return true;
+}
+
+bool nextMinute(LocalTime* out, uint32_t* atMs) {
+    struct timeval tv;   // seconds and microseconds
+    gettimeofday(&tv, nullptr);
+    const uint32_t nowMs = millis();
+    if (tv.tv_sec < EARLIEST_VALID) return false;
+
+    // Full minutes of Unix time are full minutes in every time zone.
+    const uint32_t intoMinuteMs = uint32_t(tv.tv_sec % 60) * 1000 + uint32_t(tv.tv_usec / 1000);
+    *out  = toLocal(tv.tv_sec - tv.tv_sec % 60 + 60);
+    *atMs = nowMs + 60000 - intoMinuteMs;
     return true;
 }
 

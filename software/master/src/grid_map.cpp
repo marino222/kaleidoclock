@@ -19,8 +19,10 @@ Map build(const mailbox::Settings& s) {
         for (uint8_t pos = 0; pos < s.rowLengths[row]; pos++) {
             const uint8_t across = o.row0Last ? uint8_t(rowSpan - 1 - row) : row;
             const uint8_t along  = o.pos0Last ? uint8_t(posSpan - 1 - pos) : pos;
-            const mailbox::GridPos p = o.rowsVertical ? mailbox::GridPos{across, along}
-                                                      : mailbox::GridPos{along, across};
+            mailbox::GridPos p = o.rowsVertical ? mailbox::GridPos{across, along}
+                                                : mailbox::GridPos{along, across};
+            p.x = (p.x + s.viewX) % s.gridWidth;
+            p.y = (p.y + s.viewY) % s.gridHeight;
             const uint8_t index = mailbox::gridIndex(s, p);
             if (address >= protocol::TOTAL_MATRIX_NODES || index >= mailbox::MAX_GRID) return m;   // settings prevents this
             m.gridIndexOf[address] = index;

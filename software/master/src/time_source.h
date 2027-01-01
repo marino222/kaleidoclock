@@ -34,6 +34,11 @@ void poll();
 // The local time. False while the time is unknown: `out` stays untouched.
 bool now(LocalTime* out);
 
+// The next full minute: the local time it brings (second 0, summer time
+// included), and the moment in millis(). So a movement can start early and end
+// exactly then. False while the time is unknown.
+bool nextMinute(LocalTime* out, uint32_t* atMs);
+
 // Seconds since the last NTP answer, for `info`. 0xFFFFFFFF = none yet.
 uint32_t secondsSinceSync();
 

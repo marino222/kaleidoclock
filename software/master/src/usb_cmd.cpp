@@ -190,6 +190,18 @@ void cmdClock() {
     replyOk(clock_engine::clockAt(pos));
 }
 
+void cmdTime() {
+    clock_engine::showTime();
+    Serial.println("ok");
+}
+
+// view x y
+void cmdView() {
+    mailbox::GridPos pos;
+    if (!parsePos(&pos)) { Serial.println("error syntax"); return; }
+    reply(settings::setView(pos));
+}
+
 // Reads one "quoted" word and moves *text behind it. Names and passwords may
 // contain spaces. nullptr if there is no such word.
 char* quoted(char** text) {
@@ -348,6 +360,8 @@ void runLine(char* text) {
     else if (strcmp(cmd, "info") == 0)       cmdInfo();
     else if (strcmp(cmd, "wave") == 0)       cmdWave();
     else if (strcmp(cmd, "move") == 0)       cmdMove();
+    else if (strcmp(cmd, "time") == 0)       cmdTime();
+    else if (strcmp(cmd, "view") == 0)       cmdView();
     else if (strcmp(cmd, "diag") == 0)       cmdDiag();
     else if (strcmp(cmd, "text") == 0)       cmdText();
     else if (strcmp(cmd, "clock") == 0)      cmdClock();

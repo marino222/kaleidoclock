@@ -3,7 +3,9 @@
 #include <math.h>
 #include <string.h>
 #include <Arduino.h>
+#include "digits.h"
 #include "settings.h"
+#include "time_source.h"
 
 namespace clock_engine {
 
@@ -11,9 +13,12 @@ namespace {
 
 using mailbox::Segment;
 
-// The look of every node: preset 0 of the test master.
-// White hour hand, orange minute hand, black face.
-constexpr protocol::ClockInitData LOOK = {0xFFFF, 0xFD20, 0x0000, 90, 60, 6, 10};
+// The look of every node: two equal white hands on black, so the lines of a
+// digit run on from dial to dial.
+constexpr protocol::ClockInitData LOOK = {0xFFFF, 0xFFFF, 0x0000, 90, 90, 10, 10};
+
+constexpr uint32_t TRANSITION_MS = 8000;    // a minute change, ready at second 0
+constexpr uint32_t JUMP_MS       = 3000;    // straight to a time that is already right
 
 constexpr float    WAVE_STEP_DEG  = 45;     // offset between neighbouring grid positions
 constexpr uint32_t WAVE_SETTLE_MS = 1000;   // turning to the offsets
@@ -21,14 +26,19 @@ constexpr uint32_t BRAKE_MS       = 500;    // a running wave stops before a mov
 constexpr float    MAX_SPEED      = 720;    // degrees per second
 constexpr uint32_t MAX_MS         = 60000;
 
-enum Running : uint8_t { RUNNING_NONE, RUNNING_WAVE, RUNNING_MOVE };
+enum Running : uint8_t { RUNNING_TIME, RUNNING_WAVE, RUNNING_MOVE };
 
 // What runs now, so poll() can start it again on a new grid.
-Running        running   = RUNNING_NONE;
+Running        running   = RUNNING_TIME;
 float          waveSpeed = 0;
 float          moveDeg[mailbox::HANDS];
 uint32_t       moveMs    = 0;
 mailbox::Curve moveCurve = mailbox::CURVE_LINEAR;
+
+// The time the hands show or are on their way to.
+bool    hasTarget    = false;
+uint8_t targetHour   = 0;
+uint8_t targetMinute = 0;
 
 uint8_t gridWidth  = 0;
 uint8_t gridHeight = 0;
@@ -96,6 +106,49 @@ void buildMove(bool brake) {
     mailbox::setMotion(motion);
 }
 
+// Every hand the shortest way to its place in the target time.
+// brake: as in buildMove().
+void buildTime(uint32_t ms, bool brake) {
+    const uint32_t now   = millis();
+    const uint32_t start = brake ? now + BRAKE_MS : now;
+    memset(&motion, 0, sizeof(motion));
+    forEachPosition([&](uint8_t x, uint8_t y, mailbox::HandMotion* hands) {
+        const digits::Dial dial = digits::at(targetHour, targetMinute, x, y);
+        const float        deg[mailbox::HANDS] = {float(dial.deg1), float(dial.deg2)};
+        for (uint8_t k = 0; k < mailbox::HANDS; k++) {
+            Segment* s = hands[k].segments;
+            uint8_t  n = 0;
+            if (brake) s[n++] = atSpeed(0, now, BRAKE_MS, mailbox::CURVE_EASE_IN_OUT);
+            s[n] = toAngle(deg[k], start, ms, mailbox::CURVE_EASE_IN_OUT);
+        }
+    });
+    mailbox::setMotion(motion);
+}
+
+// Starts a movement when the hands should show another time than they do.
+// The last TRANSITION_MS of a minute already belong to the next one.
+void followTime(bool brake) {
+    if (gridWidth != digits::COLUMNS || gridHeight != digits::ROWS) return;
+    time_source::LocalTime want;
+    uint32_t minuteAt;
+    if (!time_source::nextMinute(&want, &minuteAt)) return;   // time unknown: the hands rest
+
+    const uint32_t leftMs = minuteAt - millis();
+    uint32_t       ms     = leftMs > JUMP_MS ? leftMs : JUMP_MS;   // ends at second 0, or a bit late after a jump
+    if (leftMs > TRANSITION_MS) {
+        if (!time_source::now(&want)) return;
+        ms = JUMP_MS;
+    }
+    if (hasTarget && want.hour == targetHour && want.minute == targetMinute) return;
+    hasTarget    = true;
+    targetHour   = want.hour;
+    targetMinute = want.minute;
+    buildTime(ms, brake);
+}
+
+// True while the wave turns the hands: the next motion has to brake first.
+bool turning() { return running == RUNNING_WAVE && waveSpeed != 0; }
+
 // Reads the grid size from the settings. True if it changed.
 bool readGridSize() {
     const mailbox::Settings s = settings::toMailbox(settings::get());
@@ -113,11 +166,23 @@ void begin() {
 }
 
 void poll() {
-    if (!readGridSize()) return;
-    writeLook();
+    const bool resized = readGridSize();
+    if (resized) {
+        writeLook();
+        hasTarget = false;
+    }
+    if (running == RUNNING_TIME) followTime(false);
+    if (!resized) return;
     // The new grid has other positions: start the current motion again.
     if (running == RUNNING_WAVE) buildWave(waveSpeed, 0, mailbox::CURVE_LINEAR, true);
     if (running == RUNNING_MOVE) buildMove(false);
+}
+
+void showTime() {
+    const bool brake = turning();
+    running   = RUNNING_TIME;
+    hasTarget = false;
+    followTime(brake);
 }
 
 bool clockAt(mailbox::GridPos pos) {
@@ -137,7 +202,7 @@ bool wave(float degPerS, uint32_t rampMs, mailbox::Curve curve) {
 
 bool move(float deg1, float deg2, uint32_t ms, mailbox::Curve curve) {
     if (deg1 < 0 || deg1 >= 360 || deg2 < 0 || deg2 >= 360 || ms > MAX_MS) return false;
-    const bool brake = running == RUNNING_WAVE && waveSpeed != 0;
+    const bool brake = turning();
     running    = RUNNING_MOVE;
     moveDeg[0] = deg1;
     moveDeg[1] = deg2;

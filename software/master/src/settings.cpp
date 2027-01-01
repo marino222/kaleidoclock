@@ -69,6 +69,7 @@ constexpr const char* NVS_KEY_ZONE  = "zone";
 Preferences nvs;
 Values      current;
 char        zone[MAX_TIME_ZONE + 1];
+mailbox::GridPos view{};    // setView(). Not in Values: never stored
 
 // True if every value is in its range. Used for loaded values, which may come
 // from an older firmware.
@@ -83,6 +84,13 @@ bool validZone(const char* tz) {
     return len > 0 && len <= MAX_TIME_ZONE && strchr(tz, ' ') == nullptr;
 }
 
+void writeMailbox() {
+    mailbox::Settings s = toMailbox(current);
+    s.viewX = view.x;
+    s.viewY = view.y;
+    mailbox::setSettings(s);
+}
+
 // Makes `v` the current values: NVS, then the mailbox. Skips both if nothing
 // changed, so a repeated command neither wears the flash nor pauses the cores.
 // Values has no padding bytes (only uint8_t and bool), so memcmp is exact.
@@ -90,7 +98,7 @@ Result apply(const Values& v) {
     if (memcmp(&v, &current, sizeof(Values)) == 0) return OK;
     current = v;
     nvs.putBytes(NVS_KEY, &current, sizeof(current));
-    mailbox::setSettings(toMailbox(current));
+    writeMailbox();
     return OK;
 }
 
@@ -105,7 +113,7 @@ void begin() {
     if (!nvs.isKey(NVS_KEY_ZONE) || nvs.getString(NVS_KEY_ZONE, zone, sizeof(zone)) == 0 || !validZone(zone)) {
         strlcpy(zone, DEFAULT_TIME_ZONE, sizeof(zone));
     }
-    mailbox::setSettings(toMailbox(current));
+    writeMailbox();
 }
 
 Result setLayout(const uint8_t* rowLengths, uint8_t rowCount) {
@@ -116,13 +124,22 @@ Result setLayout(const uint8_t* rowLengths, uint8_t rowCount) {
     memset(v.rowLengths, 0, sizeof(v.rowLengths));
     memcpy(v.rowLengths, rowLengths, rowCount);
     v.rowCount = rowCount;
+    view = {};
     return apply(v);
 }
 
 Result setOrientation(const mailbox::Orientation& orientation) {
     Values v = current;
     v.orientation = orientation;
+    view = {};
     return apply(v);   // swapping width and height never changes the number of positions
+}
+
+Result setView(mailbox::GridPos topLeft) {
+    if (!onGrid(topLeft)) return ERR_RANGE;
+    view = topLeft;
+    writeMailbox();
+    return OK;
 }
 
 Result setRotation(uint8_t rotation) {

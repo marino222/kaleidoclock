@@ -45,6 +45,11 @@ Result setRotation(uint8_t rotation);
 Result setBrightness(uint8_t pct);
 Result setRepeat(uint8_t seconds);
 
+// Development, not stored: a small array shows another part of a large grid.
+// view 6 0 on the 2x2 with the layout of 8 x 3: the top of the last digit.
+// ERR_RANGE outside the grid. A new layout or orientation resets it to 0, 0.
+Result setView(mailbox::GridPos topLeft);
+
 // The current values, for `info`.
 const Values& get();
 

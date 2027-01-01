@@ -39,6 +39,24 @@ void test_v_first_last()  { const uint8_t e[6][2] = {{0,2},{0,1},{0,0},{1,2},{2,
 void test_v_last_first()  { const uint8_t e[6][2] = {{2,0},{2,1},{2,2},{1,0},{0,0},{0,1}}; check(true,  true,  false, e); }
 void test_v_last_last()   { const uint8_t e[6][2] = {{2,2},{2,1},{2,0},{1,2},{0,2},{0,1}}; check(true,  true,  true,  e); }
 
+// 2 x 2 nodes as the corner of an 8 x 3 grid, as on the prototype.
+// view (7, 2): the last column and row, and around the edges.
+void test_view() {
+    settings::Values v = settings::DEFAULTS;
+    v.rowCount = 8;
+    for (uint8_t i = 0; i < 8; i++) v.rowLengths[i] = 3;
+    v.orientation = {true, false, false};
+    mailbox::Settings s = settings::toMailbox(v);
+    s.viewX = 7;
+    s.viewY = 2;
+    const grid_map::Map m = grid_map::build(s);
+    TEST_ASSERT_EQUAL(24, m.nodeCount);
+    TEST_ASSERT_EQUAL(mailbox::gridIndex(s, {7, 2}), m.gridIndexOf[0]);   // sits at (0, 0)
+    TEST_ASSERT_EQUAL(mailbox::gridIndex(s, {7, 0}), m.gridIndexOf[1]);   // (0, 1)
+    TEST_ASSERT_EQUAL(mailbox::gridIndex(s, {0, 2}), m.gridIndexOf[3]);   // (1, 0)
+    for (uint8_t a = 0; a < 24; a++) TEST_ASSERT_EQUAL(a, m.addressAt[m.gridIndexOf[a]]);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_h_first_first);
@@ -49,5 +67,6 @@ int main() {
     RUN_TEST(test_v_first_last);
     RUN_TEST(test_v_last_first);
     RUN_TEST(test_v_last_last);
+    RUN_TEST(test_view);
     return UNITY_END();
 }

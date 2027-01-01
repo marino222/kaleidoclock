@@ -21,6 +21,9 @@
 // curve are optional: without them a change happens at once.
 //   wave 90 [ms curve]      wave test pattern, hand 1 at 90 degrees/s. wave 0 stops
 //   move 90 180 [ms curve]  all hands to 90 and 180 degrees
+//   time                    back to the time
+//   view 6 0                development: the array shows the grid from x = 6, y = 0
+//                           on. Not stored (settings::setView)
 //
 // Slice 3: one node at a time, by its grid position.
 //   diag 1 0 1 / diag all 0 diagnostic screen on (1) or off (0)

@@ -13,6 +13,10 @@
 // Every row starts at the same edge (the trunk), so a short row leaves grid
 // positions without a node at its far end.
 
+// Development: settings::setView(vx, vy) shifts the whole picture. The node that
+// sits at (x, y) then shows position (x + vx, y + vy), around the edges. Only
+// these tables know: everybody else works with the whole grid as usual.
+
 namespace grid_map {
 
 constexpr uint8_t NO_NODE = 0xFF;   // addressAt[] of a grid position without a node

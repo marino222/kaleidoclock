@@ -7,11 +7,12 @@
 // Writes the clock look (CLOCK_INIT) of every node and the motion into the
 // mailbox. Never sees the angles: clock_animator on core 1 runs the motion.
 //
-// v1 has two motions:
-//   wave   test pattern: shows ramps, sync and orientation in one movement.
-//          Not part of the real clock (a motion: mailbox.h, MOTION)
+// Three motions:
+//   time   the digits (digits.h). Runs after power-on. Each minute change
+//          starts early and ends exactly at second 0. Between them the hands rest
+//   wave   test pattern: shows ramps, sync and orientation in one movement
 //   move   all hands to fixed angles
-// The real clock (digits at every minute) comes later, built the same way.
+// wave and move are for tests. They run until showTime() or a restart.
 
 namespace clock_engine {
 
@@ -21,7 +22,13 @@ void begin();
 
 // Called in the control task loop. Notices a change of the grid size and then
 // writes the look to every node again and restarts the current motion.
+// Shows the time: prepares the next minute change, and turns the hands straight
+// to the right time within 3 s when it jumps (first NTP answer, time zone).
 void poll();
+
+// Back to the time after wave() or move(). Time unknown, or grid not exactly
+// digits::COLUMNS x ROWS: the hands stay where they are.
+void showTime();
 
 // The node at `pos` back to the clock, e.g. after a widget. Writes its look
 // again: CLOCK_INIT also switches the mode. Its hands are already right, they
