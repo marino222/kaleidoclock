@@ -195,6 +195,14 @@ void cmdTime() {
     Serial.println("ok");
 }
 
+// style mechanical / style closed
+void cmdStyle() {
+    const char* word = next();
+    if      (word != nullptr && strcmp(word, "mechanical") == 0) reply(settings::setDigitStyle(settings::STYLE_MECHANICAL));
+    else if (word != nullptr && strcmp(word, "closed") == 0)     reply(settings::setDigitStyle(settings::STYLE_CLOSED));
+    else                                                         Serial.println("error syntax");
+}
+
 // view x y
 void cmdView() {
     mailbox::GridPos pos;
@@ -342,6 +350,7 @@ void cmdInfo() {
                   v.orientation.row0Last ? "last" : "first",
                   v.orientation.pos0Last ? "last" : "first",
                   v.rotation, v.brightnessPct, v.repeatS);
+    Serial.printf(" | style %s", settings::digitStyle() == settings::STYLE_CLOSED ? "closed" : "mechanical");
     printWifi();
     printTime();
     Serial.println();
@@ -362,6 +371,7 @@ void runLine(char* text) {
     else if (strcmp(cmd, "move") == 0)       cmdMove();
     else if (strcmp(cmd, "time") == 0)       cmdTime();
     else if (strcmp(cmd, "view") == 0)       cmdView();
+    else if (strcmp(cmd, "style") == 0)      cmdStyle();
     else if (strcmp(cmd, "diag") == 0)       cmdDiag();
     else if (strcmp(cmd, "text") == 0)       cmdText();
     else if (strcmp(cmd, "clock") == 0)      cmdClock();

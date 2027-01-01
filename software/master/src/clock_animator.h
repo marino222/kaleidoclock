@@ -3,11 +3,11 @@
 #include "grid_map.h"
 #include "mailbox.h"
 
-// Clock mode: where every hand is now. Core 1, no hardware.
+// Clock mode: where every hand is now, and how visible. Core 1, no hardware.
 //
 // Runs the motion that clock_engine wrote into the mailbox (segments, see
-// mailbox.h). Keeps the angle and the speed of every hand, so a new motion
-// always starts where the hands are: a hand never jumps.
+// mailbox.h). Keeps the angle, the speed and the level of every hand, so a new
+// motion always starts where the hands are: a hand never jumps.
 //
 // Does not decide anything and never reads the clock: the time comes in as
 // nowUs (esp_timer). The segments' start times use millis(), which is the
@@ -29,7 +29,7 @@ void setMotion(const mailbox::Motion& motion, int64_t nowUs);
 // Moves every hand on to nowUs. Called once per frame.
 void step(int64_t nowUs);
 
-// Writes the angles into CLOCK_UPDATE, sorted by address. Slots without a node
+// Writes the angles and levels into CLOCK_UPDATE, sorted by address. Slots without a node
 // get 0. Also for nodes in widget mode: when they switch back to the clock,
 // their hands are already right.
 void toFrame(const grid_map::Map& map, protocol::GlobalClockUpdate& out);

@@ -64,6 +64,15 @@ constexpr const char* DEFAULT_TIME_ZONE = "CET-1CEST,M3.5.0,M10.5.0/3";
 Result setTimeZone(const char* posixTz);
 const char* timeZone();
 
+// How the digits look (digits.h). Own NVS key, not for core 1, like the time
+// zone. clock_engine notices a change.
+enum DigitStyle : uint8_t {
+    STYLE_MECHANICAL = 0,   // default. Two hands, unused dials rest
+    STYLE_CLOSED     = 1    // third hand, unused dials are black
+};
+Result     setDigitStyle(DigitStyle style);
+DigitStyle digitStyle();
+
 // True if `pos` lies on the current grid. For the commands that name a node.
 bool onGrid(mailbox::GridPos pos);
 

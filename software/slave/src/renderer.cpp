@@ -159,7 +159,7 @@ void draw() {
             shown = SCREEN_NONE;             // rotated: everything has to be redrawn
         }
 
-        // New hand images, also when the mode just switched to the clock: an
+        // A new look, also when the mode just switched to the clock: an
         // all-zero CLOCK_INIT equals the boot state, so store() never flags it.
         const bool switchedToClock = (state.changed & mailbox::CHANGED_MODE) &&
                                      state.mode == mailbox::MODE_CLOCK;

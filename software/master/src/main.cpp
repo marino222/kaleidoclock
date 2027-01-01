@@ -27,7 +27,7 @@ namespace {
 constexpr uint32_t FRAME_US = 16667;   // 60 Hz
 
 // Core 1's state. Not on the loop task's stack: together far too big.
-// The copy of the mailbox (35 KB) is on the heap: with Wi-Fi, the classic ESP32
+// The copy of the mailbox (41 KB) is on the heap: with Wi-Fi, the classic ESP32
 // has no room for it as a static. Reserved in setup(), never freed.
 mailbox::State*             frame = nullptr;
 grid_map::Map               gridMap;   // rebuilt when the settings change

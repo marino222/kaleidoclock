@@ -76,7 +76,7 @@ struct Node {
 
 // --- MOTION ---
 
-constexpr uint8_t HANDS        = 2;
+constexpr uint8_t HANDS        = 3;   // 1 and 2: the clock. 3: closes a digit (see Motion)
 constexpr uint8_t MAX_SEGMENTS = 4;
 
 // Angles: 0 = 12 o'clock, clockwise, in degrees.
@@ -124,10 +124,25 @@ struct HandMotion {
     Segment segments[MAX_SEGMENTS];
 };
 
-// The whole motion, ~9 KB. A new motion starts from the current angles,
-// so it never makes a hand jump. Indexed like State::grid.
+// How visible the hands of one dial are at the end of the fade, 0..255 (the
+// levels of protocol::ClockNodeData). Changes evenly, starting from the current
+// levels. Before startMs nothing changes.
+struct Fade {
+    uint8_t  level12;      // hands 1 and 2
+    uint8_t  level3;       // hand 3
+    uint32_t startMs;      // as in Segment
+    uint32_t durationMs;   // 0 = at once
+};
+
+// The whole motion, ~15 KB. A new motion starts from the current angles and
+// levels, so it never makes a hand jump. Indexed like State::grid.
+//
+// Hand 3 always needs segments too. While it is not used: the same as hand 1,
+// at level 0. So it lies hidden under hand 1, and when a digit needs it, it
+// comes out from there.
 struct Motion {
     HandMotion hands[MAX_GRID][HANDS];
+    Fade       fades[MAX_GRID];
 };
 
 // --- CORE 1'S COPY ---

@@ -7,12 +7,13 @@ class LGFX;
 namespace lgfx { inline namespace v1 { class LGFX_Sprite; } }
 using LGFX_Sprite = lgfx::v1::LGFX_Sprite;
 
-// Draws the two clock hands (core 1). Called by renderer only.
+// Draws the clock hands (core 1): two, and a third that closes a digit. Called by renderer only.
 //
-// Each hand is drawn once into a small image. Every frame that image is turned
-// to its angle in a full-screen buffer, and only the boxes around the hands
-// (old and new position) are sent to the display. That keeps 60 FPS.
+// Every frame the hands are drawn into a full-screen buffer, and only the boxes
+// around them (old and new position) are sent to the display. That keeps 60 FPS.
 // A full push takes ~25 ms, longer than one frame.
+//
+// Fading: a level below 255 mixes the hand's color with the background.
 //
 // The buffer (115 KB) is allocated once at boot and shared with widget_view:
 // a new allocation per mode switch could fail on split-up RAM.
@@ -23,7 +24,7 @@ namespace clock_face {
 // The buffer is shared with widget_view: a full push clears all of it first.
 void begin(LGFX& display, LGFX_Sprite& frame);
 
-// New look from CLOCK_INIT: redraws the hand images. Lengths are clamped to
+// New look from CLOCK_INIT. Lengths are clamped to
 // at most 100 %, thicknesses to 1..40 px. The next draw() sends the full screen.
 void configure(const protocol::ClockInitData& init);
 
@@ -31,8 +32,8 @@ void configure(const protocol::ClockInitData& init);
 // draw() sends the full screen instead of only the boxes around the hands.
 void forceFullRedraw();
 
-// Turns both hands to `angles` and sends what changed.
+// Turns the hands to their angles, at their levels, and sends what changed.
 // Angles in 0.1 degree, clockwise from 12 o'clock.
-void draw(const protocol::ClockNodeData& angles);
+void draw(const protocol::ClockNodeData& node);
 
 }  // namespace clock_face

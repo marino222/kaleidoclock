@@ -21,7 +21,14 @@ struct Hand {
     float   fromSpeed;   // AT_SPEED: speed at the start
 };
 
+// How visible the hands of one dial are, and where the running fade began.
+struct Levels {
+    float level12, level3;
+    float from12,  from3;
+};
+
 Hand                   hands[mailbox::MAX_GRID][mailbox::HANDS];
+Levels                 levels[mailbox::MAX_GRID];
 const mailbox::Motion* motion  = nullptr;
 int64_t                lastUs  = 0;
 bool                   started = false;   // false until the first step()
@@ -74,11 +81,12 @@ float elapsedMs(uint32_t startMs, int64_t nowUs) {
     return float(int32_t(toMs(nowUs) - startMs)) + float(nowUs % 1000) / 1000.0f;
 }
 
-// Progress 0..1 of a segment that started at startMs. Duration 0: done at once.
-float progress(const Segment& s, uint32_t startMs, int64_t nowUs) {
-    if (s.durationMs == 0) return 1;
-    const float p = elapsedMs(startMs, nowUs) / float(s.durationMs);
-    return p < 1 ? p : 1;
+// Progress 0..1 of something that starts at startMs. Duration 0: done at once.
+float progress(uint32_t startMs, uint32_t durationMs, int64_t nowUs) {
+    const float elapsed = elapsedMs(startMs, nowUs);
+    if (elapsed < 0) return 0;
+    if (elapsed >= float(durationMs)) return 1;
+    return elapsed / float(durationMs);
 }
 
 // The segment that runs at nowUs: the last one that has started. -1 if none.
@@ -113,7 +121,7 @@ void stepHand(Hand& h, const mailbox::HandMotion& hm, int64_t nowUs, float dt) {
     }
 
     const Segment& s = hm.segments[active];
-    const float    p = curve(s.curve, progress(s, s.startMs + h.delayMs, nowUs));
+    const float    p = curve(s.curve, progress(s.startMs + h.delayMs, s.durationMs, nowUs));
     if (s.kind == mailbox::SEGMENT_TO_ANGLE) {
         h.speed = 0;
         h.angle = wrap(h.fromAngle + h.travel * p);
@@ -123,10 +131,17 @@ void stepHand(Hand& h, const mailbox::HandMotion& hm, int64_t nowUs, float dt) {
     }
 }
 
+void stepLevels(Levels& l, const mailbox::Fade& f, int32_t delayMs, int64_t nowUs) {
+    const float p = progress(f.startMs + delayMs, f.durationMs, nowUs);
+    l.level12 = l.from12 + (f.level12 - l.from12) * p;
+    l.level3  = l.from3  + (f.level3  - l.from3)  * p;
+}
+
 }  // namespace
 
 void begin() {
     memset(hands, 0, sizeof(hands));
+    for (Levels& l : levels) l = {255, 0, 255, 0};   // hand 3 hidden
     for (auto& node : hands) {
         for (Hand& h : node) h.segment = -1;
     }
@@ -137,6 +152,8 @@ void begin() {
 void setMotion(const mailbox::Motion& m, int64_t nowUs) {
     motion = &m;
     for (uint8_t i = 0; i < mailbox::MAX_GRID; i++) {
+        levels[i].from12 = levels[i].level12;
+        levels[i].from3  = levels[i].level3;
         for (uint8_t k = 0; k < mailbox::HANDS; k++) {
             Hand& h = hands[i][k];
             const Segment& first = m.hands[i][k].segments[0];
@@ -159,15 +176,21 @@ void step(int64_t nowUs) {
             if (motion == nullptr) h.angle = wrap(h.angle + h.speed * dt);
             else                   stepHand(h, motion->hands[i][k], nowUs, dt);
         }
+        // Late by the same time as hand 1, so the fade ends with the movement.
+        if (motion != nullptr) stepLevels(levels[i], motion->fades[i], hands[i][0].delayMs, nowUs);
     }
 }
 
 void toFrame(const grid_map::Map& map, protocol::GlobalClockUpdate& out) {
     memset(&out, 0, sizeof(out));
     for (uint8_t a = 0; a < map.nodeCount; a++) {
-        const Hand* node = hands[map.gridIndexOf[a]];
+        const Hand*   node = hands[map.gridIndexOf[a]];
+        const Levels& l    = levels[map.gridIndexOf[a]];
         out.nodes[a].angle1DeciDeg = uint16_t(lroundf(node[0].angle * 10)) % 3600;
         out.nodes[a].angle2DeciDeg = uint16_t(lroundf(node[1].angle * 10)) % 3600;
+        out.nodes[a].angle3DeciDeg = uint16_t(lroundf(node[2].angle * 10)) % 3600;
+        out.nodes[a].level12       = uint8_t(lroundf(l.level12));
+        out.nodes[a].level3        = uint8_t(lroundf(l.level3));
     }
 }
 

@@ -12,7 +12,7 @@ namespace bus_rx {
 
 namespace {
 
-// Receiving: the same as in address, only bigger (a CLOCK_UPDATE is 296 bytes).
+// Receiving: the same as in address, only bigger (a CLOCK_UPDATE is 585 bytes).
 uint8_t rxBuf[protocol::MAX_ENCODED_FRAME];
 size_t  rxLen      = 0;
 bool    rxOverflow = false;             // frame too long: drop it up to the next 0x00

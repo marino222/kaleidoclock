@@ -7,7 +7,7 @@ namespace bus_tx {
 
 namespace {
 
-constexpr size_t TX_BUFFER = 2048;   // CLOCK_UPDATE (296 B) + the scheduler's 1,000 B fit
+constexpr size_t TX_BUFFER = 2048;   // CLOCK_UPDATE (585 B) + the scheduler's 900 B fit
 
 uint8_t sequence = 0;                // rolls over at 255, as the slave expects
 

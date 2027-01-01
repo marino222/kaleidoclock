@@ -46,7 +46,7 @@ namespace protocol {
 
 // Bump on every change to this file that changes bytes on the wire
 // (see software/README.md).
-constexpr uint8_t PROTOCOL_VERSION    = 8;
+constexpr uint8_t PROTOCOL_VERSION    = 9;
 
 constexpr uint8_t FRAME_DELIMITER     = 0x00;
 constexpr uint8_t GLOBAL_BROADCAST_ID = 0xFF; // targetNode value for all nodes
@@ -120,19 +120,27 @@ static_assert(sizeof(ProtocolHeader) == 4, "ProtocolHeader must be 4 bytes");
 
 // --- CLOCK PAYLOADS ---
 
-// Clock state of one node.
+// Clock state of one node. Hands 1 and 2 are the clock. Hand 3 closes a digit
+// where three lines meet. It looks like hand 1 and lies under the other two.
+//
+// Level: how visible a hand is. 0 = not at all, 255 = its full color, between
+// them mixed with the background. Hands 1 and 2 share one: they only fade
+// together, on a dial the digit does not use.
 struct ClockNodeData {
     uint16_t angle1DeciDeg; // hand 1: 0..3599
     uint16_t angle2DeciDeg; // hand 2: 0..3599
+    uint16_t angle3DeciDeg; // hand 3: 0..3599
+    uint8_t  level12;       // hands 1 and 2
+    uint8_t  level3;        // hand 3
 };
-static_assert(sizeof(ClockNodeData) == 4, "ClockNodeData must be 4 bytes");
+static_assert(sizeof(ClockNodeData) == 8, "ClockNodeData must be 8 bytes");
 
 // Payload of CMD_CLOCK_UPDATE. All nodes in one broadcast, so all displays step
 // at the same moment. Each slave reads only nodes[its slot].
 struct GlobalClockUpdate {
     ClockNodeData nodes[TOTAL_MATRIX_NODES];
 };
-static_assert(sizeof(GlobalClockUpdate) == 288, "GlobalClockUpdate must be 72 * 4 bytes");
+static_assert(sizeof(GlobalClockUpdate) == 576, "GlobalClockUpdate must be 72 * 8 bytes");
 
 // Payload of CMD_CLOCK_INIT. What a node needs before it can draw the clock.
 struct ClockInitData {
@@ -282,9 +290,9 @@ constexpr size_t cobsMaxEncoded(size_t decoded) { return decoded + decoded / 254
 
 // RS485 bus
 constexpr size_t FRAME_OVERHEAD    = sizeof(ProtocolHeader) + 1;         // header + checksum
-constexpr size_t MAX_PAYLOAD_SIZE  = sizeof(GlobalClockUpdate);          // 288
-constexpr size_t MAX_DECODED_FRAME = FRAME_OVERHEAD + MAX_PAYLOAD_SIZE;  // 293
-constexpr size_t MAX_ENCODED_FRAME = cobsMaxEncoded(MAX_DECODED_FRAME);  // 296
+constexpr size_t MAX_PAYLOAD_SIZE  = sizeof(GlobalClockUpdate);          // 576
+constexpr size_t MAX_DECODED_FRAME = FRAME_OVERHEAD + MAX_PAYLOAD_SIZE;  // 581
+constexpr size_t MAX_ENCODED_FRAME = cobsMaxEncoded(MAX_DECODED_FRAME);  // 585
 
 // ADDR chain
 constexpr size_t ADDR_OVERHEAD          = sizeof(AddrHeader) + 1;                     // header + checksum

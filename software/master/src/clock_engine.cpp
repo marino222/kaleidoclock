@@ -35,6 +35,8 @@ float          moveDeg[mailbox::HANDS];
 uint32_t       moveMs    = 0;
 mailbox::Curve moveCurve = mailbox::CURVE_LINEAR;
 
+settings::DigitStyle style = settings::STYLE_MECHANICAL;   // the style of the hands now
+
 // The time the hands show or are on their way to.
 bool    hasTarget    = false;
 uint8_t targetHour   = 0;
@@ -43,7 +45,7 @@ uint8_t targetMinute = 0;
 uint8_t gridWidth  = 0;
 uint8_t gridHeight = 0;
 
-mailbox::Motion motion;   // 9 KB: static, not on the control task's stack
+mailbox::Motion motion;   // 15 KB: static, not on the control task's stack
 
 Segment toAngle(float deg, uint32_t startMs, uint32_t ms, mailbox::Curve c) {
     return {mailbox::SEGMENT_TO_ANGLE, c, mailbox::DIRECTION_SHORTEST, 0, deg, startMs, ms};
@@ -63,6 +65,11 @@ void forEachPosition(Fn fn) {
     }
 }
 
+// Hands 1 and 2 fully visible, hand 3 hidden. For the test motions.
+void hideThird(uint32_t ms) {
+    for (mailbox::Fade& f : motion.fades) f = {255, 0, millis(), ms};
+}
+
 void writeLook() {
     for (uint8_t y = 0; y < gridHeight; y++) {
         for (uint8_t x = 0; x < gridWidth; x++) mailbox::setClockInit({x, y}, LOOK);
@@ -76,7 +83,8 @@ void buildWave(float speed, uint32_t rampMs, mailbox::Curve c, bool withOffset) 
     memset(&motion, 0, sizeof(motion));
     forEachPosition([&](uint8_t x, uint8_t y, mailbox::HandMotion* hands) {
         const float offset = fmodf((x + y) * WAVE_STEP_DEG, 360);
-        const float speeds[mailbox::HANDS] = {speed, -speed / 2};   // hand 2 backwards, half as fast
+        const float speeds[mailbox::HANDS] = {speed, -speed / 2, speed};   // hand 2 backwards, half as
+                                                                            // fast. 3 under hand 1
         for (uint8_t k = 0; k < mailbox::HANDS; k++) {
             Segment* s = hands[k].segments;
             if (withOffset) {
@@ -87,6 +95,7 @@ void buildWave(float speed, uint32_t rampMs, mailbox::Curve c, bool withOffset) 
             }
         }
     });
+    hideThird(WAVE_SETTLE_MS);
     mailbox::setMotion(motion);
 }
 
@@ -103,18 +112,25 @@ void buildMove(bool brake) {
             s[n] = toAngle(moveDeg[k], start, moveMs, moveCurve);
         }
     });
+    hideThird(moveMs);
     mailbox::setMotion(motion);
 }
 
-// Every hand the shortest way to its place in the target time.
+// Every hand the shortest way to its place in the target time. The fade runs
+// along with the movement and ends with it.
 // brake: as in buildMove().
 void buildTime(uint32_t ms, bool brake) {
     const uint32_t now   = millis();
     const uint32_t start = brake ? now + BRAKE_MS : now;
+    const bool closed = style == settings::STYLE_CLOSED;
     memset(&motion, 0, sizeof(motion));
     forEachPosition([&](uint8_t x, uint8_t y, mailbox::HandMotion* hands) {
-        const digits::Dial dial = digits::at(targetHour, targetMinute, x, y);
-        const float        deg[mailbox::HANDS] = {float(dial.deg1), float(dial.deg2)};
+        const digits::Dial dial  = digits::at(targetHour, targetMinute, x, y);
+        const bool         third = closed && dial.hasThird;
+        const float        deg[mailbox::HANDS] = {float(dial.deg1), float(dial.deg2),
+                                                  float(third ? dial.deg3 : dial.deg1)};
+        motion.fades[y * gridWidth + x] = {uint8_t(closed && dial.unused ? 0 : 255),
+                                           uint8_t(third ? 255 : 0), start, ms};
         for (uint8_t k = 0; k < mailbox::HANDS; k++) {
             Segment* s = hands[k].segments;
             uint8_t  n = 0;
@@ -162,6 +178,7 @@ bool readGridSize() {
 
 void begin() {
     readGridSize();
+    style = settings::digitStyle();
     writeLook();
 }
 
@@ -170,6 +187,10 @@ void poll() {
     if (resized) {
         writeLook();
         hasTarget = false;
+    }
+    if (settings::digitStyle() != style) {
+        style     = settings::digitStyle();
+        hasTarget = false;   // the same time again, in the other style
     }
     if (running == RUNNING_TIME) followTime(false);
     if (!resized) return;
@@ -206,6 +227,7 @@ bool move(float deg1, float deg2, uint32_t ms, mailbox::Curve curve) {
     running    = RUNNING_MOVE;
     moveDeg[0] = deg1;
     moveDeg[1] = deg2;
+    moveDeg[2] = deg1;   // hand 3 under hand 1
     moveMs     = ms;
     moveCurve  = curve;
     buildMove(brake);

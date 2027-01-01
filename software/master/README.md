@@ -104,12 +104,12 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `wifi_link` | Joins the home network. Opens its own access point for the setup if that fails. Keeps the passwords | 0 | ✅ |
 | `time_source` | Sets the system clock via NTP, with the time zone | 0 | ✅ |
 | `notice` | Decides which hint is on the displays: how to join the access point, "No Wi-Fi", "No time" | 0 | ✅ |
-| `settings` | The user's settings: layout, orientation, rotation, brightness, repeat period, time zone. Loads them from NVS at boot, stores every change at once | 0 | ✅ |
+| `settings` | The user's settings: layout, orientation, rotation, brightness, repeat period, time zone, digit style. Loads them from NVS at boot, stores every change at once | 0 | ✅ |
 | `clock_engine` | Clock mode: decides **what** the hands do and **when**, and writes it as a motion into the mailbox, plus the clock look of every node. Shows the time. `move` and the wave are for tests | 0 | ✅ |
-| `digits` | The shapes of the digits: where both hands of a dial point | 0 | ✅ |
+| `digits` | The shapes of the digits: where the hands of a dial point | 0 | ✅ |
 | `widget_engine` | Widget mode: builds the widget of one node: elements, where they sit on the display, fonts, texts | 0 | ✅ |
 | `mailbox` | Hand-over between the cores. Holds state, not messages | both | ✅ |
-| `clock_animator` | Clock mode: computes **where** every hand is **now**, from the motion. Holds the last position when a motion ends | 1 | ✅ |
+| `clock_animator` | Clock mode: computes **where** every hand is **now** and how visible, from the motion. Holds the last position when a motion ends | 1 | ✅ |
 | `grid_map` | Grid position ↔ address, from the layout and the orientation | 1 | ✅ |
 | `scheduler` | Remembers what each node last got. Picks the frames for the gap: changes first, then repeats | 1 | ✅ |
 | `bus_tx` | RS485: `CLOCK_UPDATE` every 16.7 ms, then the frames from `scheduler`. Sequence counter | 1 | ✅ |
@@ -179,6 +179,15 @@ The time needs a grid of 8 x 3. On any other grid the hands rest.
 - **Minute change:** the movement starts 8 s early and ends at second 0. In between the hands rest.
 - **Jump:** after power-on or a new time zone, the hands go straight to the right time within 3 s.
 
+Two hands can't draw every digit completely. So there are two styles:
+
+| Style | Look |
+| --- | --- |
+| `mechanical` (default) | Two hands per dial, as in a real clock. 3, 4, 6, 8 and 9 have a small gap. Unused dials rest at the lower left |
+| `closed` | A third hand closes the gap. Unused dials of 1, 4 and 7 are black. Both fade during the movement |
+
+While a dial needs no third hand, it lies hidden under hand 1.
+
 To test it on the 2x2: `layout 3 3 3 3 3 3 3 3` makes it a corner of the full grid, `view 6 0` moves it to the last digit.
 
 ## Firmware update of the slaves
@@ -210,6 +219,7 @@ One line per command, one reply line. Every setting is stored in NVS at once. Th
 | `text 1 0 22°C` | Text widget at x = 1, y = 0 |
 | `clock 1 0` | That node back to the clock |
 | `time` | Back to the time after `wave` or `move` |
+| `style closed` | Digit style: `mechanical` or `closed` |
 | `view 6 0` | Development: a small array shows another part of a large grid, here from x = 6, y = 0 on. Not stored |
 | `wifi "name" "password"` | Joins this Wi-Fi. Open network: `""` |
 | `forget` | Erases the stored Wi-Fi and opens the access point |

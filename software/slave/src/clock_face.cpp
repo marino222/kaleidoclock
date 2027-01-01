@@ -14,57 +14,6 @@ float       cx     = 0;         // centre of the face, measured from the screen'
 float       cy     = 0;         // 120.0 on the 240 px panel, between pixel 119 and 120
 int16_t     radius = 0;         // 120 on the 240 x 240 panel
 
-// One hand, drawn once into its own small image, pointing straight up.
-struct Hand {
-    LGFX_Sprite image;
-    float       pivotX = 0;     // the point the hand turns around: the centre of its
-    float       pivotY = 0;     // round base, measured from the image's edge
-};
-
-Hand     hand1;
-Hand     hand2;
-uint16_t bgColor  = TFT_BLACK;  // from CLOCK_INIT. Also the "transparent" colour of the hand images
-bool     fullPush = true;       // next draw() sends the full screen (forceFullRedraw())
-
-constexpr uint8_t MAX_LENGTH_PCT = 100;   // a hand never reaches past the face
-constexpr uint8_t MAX_THICKNESS  = 40;    // px. Keeps a hand image under ~14 KB
-constexpr int16_t MARGIN         = 2;     // px of free space around the hand, for the smoothing when turning
-
-// LovyanGFX takes a pivot and a target as pixel numbers: (x, y) means the
-// centre of pixel x, y, i.e. x + 0.5, y + 0.5 measured from the edge. The
-// centres here are measured from the edge, so they are handed over 0.5 smaller.
-// Without this every hand sits 0.5 px beside its own axis, and two hands
-// pointing in opposite directions (3 and 9 o'clock) end up 1 px apart.
-constexpr float PIXEL_CENTRE = 0.5f;
-
-// Draws one hand into its image: a bar with round ends, from the pivot upwards.
-// Hard edges on purpose: blitHand() smooths them against what really lies
-// underneath. An edge smoothed here would be mixed with bgColor and show as a
-// light fringe where the hand crosses the other hand.
-void createHand(Hand& h, uint8_t lengthPct, uint8_t thickness, uint16_t color) {
-    if (lengthPct > MAX_LENGTH_PCT) lengthPct = MAX_LENGTH_PCT;
-    if (thickness > MAX_THICKNESS)  thickness = MAX_THICKNESS;
-    if (thickness < 1)              thickness = 1;
-
-    const int16_t length = radius * lengthPct / 100;
-    const int16_t width  = thickness + 2 * MARGIN;
-    const int16_t height = length + thickness + 2 * MARGIN;   // tip + round base + margins
-
-    h.pivotX = width / 2.0f;
-    h.pivotY = height - thickness / 2.0f - MARGIN;
-
-    h.image.deleteSprite();                // frees the image of the previous CLOCK_INIT
-    h.image.setColorDepth(16);
-    h.image.createSprite(width, height);
-    h.image.fillScreen(bgColor);
-    h.image.fillRoundRect(MARGIN, MARGIN,                  // top left of the bar
-                          thickness, length + thickness,   // round base, shaft, round tip
-                          thickness / 2, color);           // corner radius: fully round ends
-    h.image.setPivot(h.pivotX - PIXEL_CENTRE, h.pivotY - PIXEL_CENTRE);   // turning happens around this point
-}
-
-// ---- Per frame ----
-
 // A rectangle on the screen, by its corners. Empty until something is added.
 struct Bounds {
     int16_t minX = INT16_MAX, minY = INT16_MAX;
@@ -73,6 +22,7 @@ struct Bounds {
     bool    valid()  const { return maxX >= minX && maxY >= minY; }
     int16_t width()  const { return valid() ? int16_t(maxX - minX + 1) : 0; }
     int16_t height() const { return valid() ? int16_t(maxY - minY + 1) : 0; }
+    int32_t area()   const { return int32_t(width()) * height(); }
 
     // Grows to include the point. Rounds outwards, so no part of a pixel is cut off.
     void add(float x, float y) {
@@ -104,37 +54,132 @@ struct Bounds {
     }
 };
 
-Bounds last1;   // where each hand was in the previous frame,
-Bounds last2;   // so the next frame knows what to erase
+// One hand: a bar with round ends, from the centre of the face to the tip.
+struct Hand {
+    int16_t  length    = 0;     // px, from the centre to the middle of the round tip
+    uint8_t  thickness = 1;     // px
+    uint16_t color     = 0;     // at level 255
+    uint8_t  level     = 255;   // how visible, 0..255
+    Bounds   last;              // where the hand was in the previous frame, to erase it
+    uint16_t lastAngle = 0;     // and its angle and level
+    uint8_t  lastLevel = 0;
+};
+
+Hand     hand1;
+Hand     hand2;
+Hand     hand3;                 // closes a digit. Looks like hand 1
+uint16_t bgColor  = TFT_BLACK;  // from CLOCK_INIT
+bool     twins    = false;      // hands 1 and 2 look the same (configure())
+bool     fullPush = true;       // next draw() sends the full screen (forceFullRedraw())
+
+constexpr uint8_t MAX_LENGTH_PCT = 100;   // a hand never reaches past the face
+constexpr uint8_t MAX_THICKNESS  = 40;    // px
+
+// Mixes two RGB565 colours. level 0 = all `from`, 255 = all `to`.
+uint16_t mix(uint16_t from, uint16_t to, uint8_t level) {
+    const auto part = [&](int shift, int mask) {
+        const int a = (from >> shift) & mask;
+        const int b = (to   >> shift) & mask;
+        return uint16_t((a * (255 - level) + b * level + 127) / 255) << shift;
+    };
+    return part(11, 0x1F) | part(5, 0x3F) | part(0, 0x1F);
+}
+
+// Takes over a new look. Too large or too small values are clamped.
+void configureHand(Hand& h, uint8_t lengthPct, uint8_t thickness, uint16_t color) {
+    h.length    = radius * std::min(lengthPct, MAX_LENGTH_PCT) / 100;
+    h.thickness = std::max<uint8_t>(1, std::min(thickness, MAX_THICKNESS));
+    h.color     = color;
+}
+
+// ---- Per frame ----
 
 constexpr float DEG_PER_DECIDEG = 0.1f;   // the protocol sends 0.1 degree steps
 
-// The box a hand covers when turned to `angle` around the centre.
-// Turns the 4 corners of its image and takes the smallest box around them.
-Bounds boundsFor(const Hand& h, uint16_t angle) {
+// The direction from the centre to the tip.
+struct Direction { float x, y; };
+
+Direction directionOf(uint16_t angle) {
     const float rad = angle * DEG_PER_DECIDEG * DEG_TO_RAD;
-    const float c = cosf(rad);
-    const float s = sinf(rad);
+    return {sinf(rad), -cosf(rad)};
+}
 
-    const float w = h.image.width();
-    const float ht = h.image.height();
-    const float cornerX[4] = { -h.pivotX, w - h.pivotX, w - h.pivotX, -h.pivotX };   // measured
-    const float cornerY[4] = { -h.pivotY, -h.pivotY, ht - h.pivotY, ht - h.pivotY }; // from the pivot
-
+// The box a hand covers at `angle`. Empty for an invisible hand.
+Bounds boundsFor(const Hand& h, uint16_t angle) {
+    if (h.level == 0) return Bounds{};
+    const Direction d = directionOf(angle);
     Bounds b;
-    for (int i = 0; i < 4; i++) {
-        b.add(cornerX[i] * c - cornerY[i] * s + cx,    // turn the corner,
-              cornerX[i] * s + cornerY[i] * c + cy);   // then move the pivot onto the centre
-    }
-    b.pad(1);   // turning smooths the edge and can touch one pixel outside the exact box
+    b.add(cx, cy);
+    b.add(cx + d.x * h.length, cy + d.y * h.length);
+    b.pad(h.thickness / 2 + 2);   // half the width, rounded up, and the smooth edge
     return b;
 }
 
-// Turns the hand image to `angle` and draws it into the frame buffer.
-// Pixels in bgColor are skipped, so the hand does not paint a box around itself.
-void blitHand(Hand& h, uint16_t angle) {
-    h.image.pushRotateZoomWithAA(frame, cx - PIXEL_CENTRE, cy - PIXEL_CENTRE,
-                                 angle * DEG_PER_DECIDEG, 1.0f, 1.0f, bgColor);
+// Draws the hand into the frame buffer, pixel by pixel.
+//
+// Every pixel of the box gets two numbers: how far along the hand it lies, and
+// how far beside its middle line. Both change by the same step from one pixel to
+// the next, so a row needs only additions. Edge pixels are mixed with what lies
+// underneath, which makes the edge smooth.
+//
+// Not with pushRotateZoomWithAA() of LovyanGFX: turning a small image took 8 ms
+// per hand, and a frame has 16.7 ms.
+//
+// Fixed point: Q16 = 1/65536 px, Q8 = 1/256 px. The RP2040 has no float unit.
+void drawHand(const Hand& h, uint16_t angle) {
+    Bounds box = boundsFor(h, angle);
+    box.clampTo(frame->width(), frame->height());
+    if (!box.valid()) return;
+
+    const Direction d      = directionOf(angle);
+    const float     half   = h.thickness / 2.0f;
+    const int32_t   length = int32_t(h.length) << 16;
+    const int32_t   reach  = int32_t((half + 1) * 65536);           // beyond this: nothing to draw
+    const int32_t   half2  = int32_t(half * half * 65536);          // squared distances: px * px in Q16
+    const int32_t   full2  = half > 1 ? int32_t((half - 1) * (half - 1) * 65536) : -1;   // inside this: full color
+    const int32_t   stepAlong  = int32_t(d.x * 65536);
+    const int32_t   stepBeside = int32_t(d.y * 65536);
+    const uint16_t  color = mix(bgColor, h.color, h.level);
+    const uint16_t  solid = __builtin_bswap16(color);               // the buffer holds the bytes swapped
+
+    uint16_t* const pixels = static_cast<uint16_t*>(frame->getBuffer());
+    for (int16_t y = box.minY; y <= box.maxY; y++) {
+        const float px = box.minX + 0.5f - cx;                      // the middle of the row's first pixel
+        const float py = y + 0.5f - cy;
+        int32_t   along  = int32_t((px * d.x + py * d.y) * 65536);
+        int32_t   beside = int32_t((px * d.y - py * d.x) * 65536);
+        uint16_t* p      = pixels + y * frame->width() + box.minX;
+        int32_t   left   = box.width();                             // pixels to go in this row
+
+        // Jump to where the row meets the hand. Most of the box lies beside it.
+        if (stepBeside != 0) {
+            const int32_t skip = ((stepBeside > 0 ? -reach : reach) - beside) / stepBeside;
+            if (skip >= left) continue;
+            if (skip > 0) {
+                p += skip;  left -= skip;  along += skip * stepAlong;  beside += skip * stepBeside;
+            }
+        }
+
+        for (; left > 0; left--, p++, along += stepAlong, beside += stepBeside) {
+            if (beside > reach || beside < -reach) {
+                if ((beside > 0) == (stepBeside > 0)) break;        // past the hand: row done
+                continue;                                           // one pixel before it
+            }
+            const int32_t past = along < 0 ? -along : along > length ? along - length : 0;   // beyond an end
+            if (past > reach) continue;
+
+            const int32_t a = beside >> 8, b = past >> 8;           // Q8, so the squares are Q16
+            const int32_t dist2 = a * a + b * b;
+            if (dist2 <= full2) { *p = solid; continue; }
+
+            // Distance to the edge, without a square root: close to the edge,
+            // half - dist is (half^2 - dist^2) / (2 * half). Half a pixel each side.
+            const int32_t cover = ((half2 - dist2) / h.thickness + 32768) >> 8;   // 0..256
+            if (cover <= 0) continue;
+            *p = cover >= 255 ? solid
+                              : __builtin_bswap16(mix(__builtin_bswap16(*p), color, uint8_t(cover)));
+        }
+    }
 }
 
 // Erases one box of the frame buffer back to the background.
@@ -153,6 +198,37 @@ void pushRegion(Bounds b) {
     screen->clearClipRect();
 }
 
+// What the glass needs for one hand: the old box + the new box, so neither the
+// trail nor the new position is missed. Empty if the hand did not change.
+Bounds changedBox(const Hand& h, uint16_t angle, const Bounds& now) {
+    if (angle == h.lastAngle && h.level == h.lastLevel) return Bounds{};
+    Bounds b = now;
+    b.unite(h.last);
+    return b;
+}
+
+// Sends the boxes. Two that overlap a lot go out as one: cheaper than sending
+// the shared part twice.
+void pushBoxes(Bounds* boxes, uint8_t count) {
+    for (uint8_t i = 0; i < count; i++) {
+        for (uint8_t j = i + 1; j < count; j++) {
+            if (!boxes[i].valid() || !boxes[j].valid()) continue;
+            Bounds both = boxes[i];
+            both.unite(boxes[j]);
+            if (both.area() > boxes[i].area() + boxes[j].area()) continue;
+            boxes[j] = both;         // compared with the later ones again
+            boxes[i] = Bounds{};
+        }
+    }
+    for (uint8_t i = 0; i < count; i++) pushRegion(boxes[i]);
+}
+
+void remember(Hand& h, uint16_t angle, const Bounds& now) {
+    h.last      = now;
+    h.lastAngle = angle;
+    h.lastLevel = h.level;
+}
+
 }  // namespace
 
 void begin(LGFX& display, LGFX_Sprite& buffer) {
@@ -164,9 +240,12 @@ void begin(LGFX& display, LGFX_Sprite& buffer) {
 }
 
 void configure(const protocol::ClockInitData& init) {
-    bgColor = init.bgColor;                // first: createHand() uses it
-    createHand(hand1, init.hand1LengthPct, init.hand1Thickness, init.hand1Color);
-    createHand(hand2, init.hand2LengthPct, init.hand2Thickness, init.hand2Color);
+    bgColor = init.bgColor;
+    configureHand(hand1, init.hand1LengthPct, init.hand1Thickness, init.hand1Color);
+    configureHand(hand2, init.hand2LengthPct, init.hand2Thickness, init.hand2Color);
+    configureHand(hand3, init.hand1LengthPct, init.hand1Thickness, init.hand1Color);
+    twins = init.hand1Color == init.hand2Color && init.hand1LengthPct == init.hand2LengthPct &&
+            init.hand1Thickness == init.hand2Thickness;
     forceFullRedraw();                     // the background may have changed everywhere
 }
 
@@ -174,9 +253,13 @@ void forceFullRedraw() {
     fullPush = true;
 }
 
-void draw(const protocol::ClockNodeData& angles) {
-    const Bounds new1 = boundsFor(hand1, angles.angle1DeciDeg);
-    const Bounds new2 = boundsFor(hand2, angles.angle2DeciDeg);
+void draw(const protocol::ClockNodeData& node) {
+    hand1.level = node.level12;
+    hand2.level = node.level12;
+    hand3.level = node.level3;
+    const Bounds new1 = boundsFor(hand1, node.angle1DeciDeg);
+    const Bounds new2 = boundsFor(hand2, node.angle2DeciDeg);
+    const Bounds new3 = boundsFor(hand3, node.angle3DeciDeg);
 
     // 1. Erase the old hands, in the buffer only. The glass does not see it.
     //    Full push: the buffer may still hold hands from before forceFullRedraw(),
@@ -184,30 +267,33 @@ void draw(const protocol::ClockNodeData& angles) {
     if (fullPush) {
         frame->fillScreen(bgColor);
     } else {
-        restoreRegion(last1);
-        restoreRegion(last2);
+        restoreRegion(hand1.last);
+        restoreRegion(hand2.last);
+        restoreRegion(hand3.last);
     }
 
-    // 2. Draw both hands at their new angle. Both, always: erasing one hand's
-    //    box may have cut into the other.
-    blitHand(hand1, angles.angle1DeciDeg);
-    blitHand(hand2, angles.angle2DeciDeg);
+    // 2. Draw all hands at their new angle. All, always: erasing one hand's box
+    //    may have cut into another. Hand 3 first: it lies under the other two.
+    drawHand(hand3, node.angle3DeciDeg);
+    drawHand(hand1, node.angle1DeciDeg);
+    const bool covered = twins && node.angle1DeciDeg == node.angle2DeciDeg;   // exactly under hand 1
+    if (!covered) drawHand(hand2, node.angle2DeciDeg);
 
-    // 3. Send. Per hand: old box + new box, so neither the trail nor the new
-    //    position is missed.
+    // 3. Send only what changed.
     screen->startWrite();                  // one SPI transaction for everything
     if (fullPush) {
         frame->pushSprite(screen, 0, 0);
     } else {
-        Bounds push1 = new1;  push1.unite(last1);
-        Bounds push2 = new2;  push2.unite(last2);
-        pushRegion(push1);
-        pushRegion(push2);
+        Bounds boxes[] = {changedBox(hand1, node.angle1DeciDeg, new1),
+                          changedBox(hand2, node.angle2DeciDeg, new2),
+                          changedBox(hand3, node.angle3DeciDeg, new3)};
+        pushBoxes(boxes, 3);
     }
     screen->endWrite();
 
-    last1    = new1;
-    last2    = new2;
+    remember(hand1, node.angle1DeciDeg, new1);
+    remember(hand2, node.angle2DeciDeg, new2);
+    remember(hand3, node.angle3DeciDeg, new3);
     fullPush = false;
 }
 

@@ -23,7 +23,8 @@ void begin();
 // Called in the control task loop. Notices a change of the grid size and then
 // writes the look to every node again and restarts the current motion.
 // Shows the time: prepares the next minute change, and turns the hands straight
-// to the right time within 3 s when it jumps (first NTP answer, time zone).
+// to the right time within 3 s when it jumps (first NTP answer, time zone) or
+// when the digit style changes (settings::setDigitStyle).
 void poll();
 
 // Back to the time after wave() or move(). Time unknown, or grid not exactly

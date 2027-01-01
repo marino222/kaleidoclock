@@ -65,10 +65,12 @@ namespace {
 constexpr const char* NVS_NAMESPACE = "clock72";
 constexpr const char* NVS_KEY       = "values";
 constexpr const char* NVS_KEY_ZONE  = "zone";
+constexpr const char* NVS_KEY_STYLE = "style";
 
 Preferences nvs;
 Values      current;
 char        zone[MAX_TIME_ZONE + 1];
+DigitStyle  style;
 mailbox::GridPos view{};    // setView(). Not in Values: never stored
 
 // True if every value is in its range. Used for loaded values, which may come
@@ -113,6 +115,7 @@ void begin() {
     if (!nvs.isKey(NVS_KEY_ZONE) || nvs.getString(NVS_KEY_ZONE, zone, sizeof(zone)) == 0 || !validZone(zone)) {
         strlcpy(zone, DEFAULT_TIME_ZONE, sizeof(zone));
     }
+    style = nvs.getUChar(NVS_KEY_STYLE, STYLE_MECHANICAL) == STYLE_CLOSED ? STYLE_CLOSED : STYLE_MECHANICAL;
     writeMailbox();
 }
 
@@ -134,6 +137,16 @@ Result setOrientation(const mailbox::Orientation& orientation) {
     view = {};
     return apply(v);   // swapping width and height never changes the number of positions
 }
+
+Result setDigitStyle(DigitStyle newStyle) {
+    if (newStyle > STYLE_CLOSED) return ERR_RANGE;
+    if (newStyle == style) return OK;
+    style = newStyle;
+    nvs.putUChar(NVS_KEY_STYLE, style);
+    return OK;
+}
+
+DigitStyle digitStyle() { return style; }
 
 Result setView(mailbox::GridPos topLeft) {
     if (!onGrid(topLeft)) return ERR_RANGE;

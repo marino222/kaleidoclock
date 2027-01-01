@@ -71,7 +71,7 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `mailbox` | Hand-over between the cores, holds the current state | both |
 | `renderer` | Decides what is on screen and calls the matching view. Owns the display and the frame buffer, and lends both to the views | 1 |
 | `status_view` | Draws the text screens: update, version error, no address, diagnostics, waiting | 1 |
-| `clock_face` | Draws the clock hands | 1 |
+| `clock_face` | Draws the clock hands: two, and a third that closes a digit. Fades them | 1 |
 | `widget_view` | Draws a widget: the elements from `WIDGET_INIT`, their content from `WIDGET_UPDATE`. Two kinds so far: text (`ELEMENT_TEXT`) and bar (`ELEMENT_BAR`) | 1 |
 | `backlight` | PWM on GPIO21, brightness from `CMD_DISPLAY` | 1 |
 | `diagnostics` | Counters `lost` and `skipped` for the diagnostic screen. Written on core 0, read on core 1 | 0 |
@@ -83,7 +83,7 @@ The protocol comes from [`shared/protocol.h`](../shared/protocol.h).
 From a byte on the bus to a pixel on the screen:
 
 1. `bus_rx` collects bytes until a frame is complete. Broken frames and frames for other nodes are dropped.
-2. From `CLOCK_UPDATE`, it copies only the angles of its own node.
+2. From `CLOCK_UPDATE`, it copies only the angles and levels (how visible a hand is) of its own node.
 3. It writes the new state into the mailbox. A newer value replaces an older one that was not drawn yet.
 4. Core 1 copies the mailbox once per loop. `renderer` decides which screen is shown: a running update first, then errors, then the diagnostic screen, then the clock or the widget.
 5. `clock_face` or `widget_view` draws into the frame buffer and sends only the parts that changed to the display. A full screen takes about 25 ms, too long for 60 FPS.

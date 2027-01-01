@@ -23,15 +23,15 @@
 // Why repeats: the slave never transmits, so a node that reboots only gets its
 // state back from a repeat.
 //
-// Timing: 1 Mbaud carries 1,667 B per 16.7 ms frame. CLOCK_UPDATE takes 296 B,
-// this module at most 1,000 B, so ~25 % of the frame stays free.
+// Timing: 1 Mbaud carries 1,667 B per 16.7 ms frame. CLOCK_UPDATE takes 585 B,
+// this module at most 900 B, so ~10 % of the frame stays free.
 //   Repeats for 72 nodes                   ~100 B per frame
-//   72 nodes switch to the clock           2 frames
-//   72 nodes switch to widgets (~410 B)    ~30 frames, 0.5 s
+//   72 nodes switch to the clock           3 frames
+//   72 nodes switch to widgets (~410 B)    ~33 frames, 0.6 s
 
 namespace scheduler {
 
-constexpr size_t BUDGET_BYTES = 1000;   // of 1,667 B per frame at 1 Mbaud. CLOCK_UPDATE takes 296
+constexpr size_t BUDGET_BYTES = 900;    // of 1,667 B per frame at 1 Mbaud. CLOCK_UPDATE takes 585
 
 // Sends one frame. bus_tx::send() on the ESP32, a recorder in the tests.
 // The payload is only valid during the call.

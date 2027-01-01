@@ -77,6 +77,9 @@ void test_cobs_worst_case_round_trip(void) {
     for (uint8_t i = 0; i < TOTAL_MATRIX_NODES; i++) {
         upd.nodes[i].angle1DeciDeg = 0x0101;   // every byte non-zero
         upd.nodes[i].angle2DeciDeg = 0x0202;
+        upd.nodes[i].angle3DeciDeg = 0x0303;
+        upd.nodes[i].level12       = 255;
+        upd.nodes[i].level3        = 255;
     }
 
     size_t n = buildFrame(CMD_CLOCK_UPDATE, GLOBAL_BROADCAST_ID, 1, &upd, sizeof(upd),

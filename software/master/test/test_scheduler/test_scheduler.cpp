@@ -64,7 +64,8 @@ void test_budget_splits_72_nodes() {
     for (const Sent& s : sent) inits += s.cmd == protocol::CMD_CLOCK_INIT;
     TEST_ASSERT_LESS_THAN(72, inits);                       // not all in one frame
 
-    scheduler::fill(NONE, state, map, 16, record);          // the rest in the next
+    scheduler::fill(NONE, state, map, 16, record);          // the rest in the next two
+    scheduler::fill(NONE, state, map, 33, record);
     for (uint8_t a = 0; a < 72; a++) TEST_ASSERT_EQUAL(1, count(protocol::CMD_CLOCK_INIT, a));
 }
 

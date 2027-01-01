@@ -7,7 +7,7 @@
 //
 // Owns the sequence counter: every frame gets the next number, so a slave
 // counts a gap as `lost` (diagnostic screen).
-// Serial2 has a 2 KB send buffer: CLOCK_UPDATE plus the 1,000 B budget fit,
+// Serial2 has a 2 KB send buffer: CLOCK_UPDATE plus the 900 B budget fit,
 // so writing never blocks core 1. DE is held high: the master always transmits.
 
 namespace bus_tx {

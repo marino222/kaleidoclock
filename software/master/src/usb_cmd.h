@@ -22,6 +22,7 @@
 //   wave 90 [ms curve]      wave test pattern, hand 1 at 90 degrees/s. wave 0 stops
 //   move 90 180 [ms curve]  all hands to 90 and 180 degrees
 //   time                    back to the time
+//   style closed            digits closed (third hand) or mechanical (two hands)
 //   view 6 0                development: the array shows the grid from x = 6, y = 0
 //                           on. Not stored (settings::setView)
 //
