@@ -66,9 +66,6 @@ struct Plan {
 Plan plan(Choreography c, mailbox::GridPos pos, uint8_t width, uint8_t height,
           const transitions::Target& target, const mailbox::Feel& feel, const Course& course, uint32_t startMs);
 
-// As transitions::pick(). last: COUNT = none.
-Choreography pick(uint8_t ticked, Choreography last, uint32_t random);
-
 // Short names for USB and the web page: waves circle spiral loom star.
 const char* name(Choreography c);
 bool        fromName(const char* text, Choreography* out);

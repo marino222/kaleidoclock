@@ -41,8 +41,12 @@ bool fromName(const char* text, Gradient* out) {
     return false;
 }
 
-uint16_t at(Gradient g, uint16_t first, uint16_t last, uint8_t x, uint8_t y, uint8_t width, uint8_t height) {
-    const float p = share(g, x, y, width, height);
+uint16_t at(Gradient g, uint16_t first, uint16_t last, uint8_t x, uint8_t y, uint8_t width, uint8_t height, float travelled) {
+    if (g == GRADIENT_NONE) return first;
+    // A triangle wave with a period of 2: 0..1 is the gradient, 1..2 its mirror image.
+    float p = share(g, x, y, width, height) - 2 * travelled;
+    p -= 2 * floorf(p / 2);
+    if (p > 1) p = 2 - p;
     return between(first, last, p, 11, 5) | between(first, last, p, 5, 6) | between(first, last, p, 0, 5);
 }
 

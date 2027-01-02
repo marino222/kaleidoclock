@@ -2,6 +2,7 @@
 //   pio test -d software/master -e native
 #include <unity.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 #include "../../src/choreographies.h"
 #include "../../src/clock_animator.h"
@@ -328,19 +329,45 @@ void test_wave_field() {
     }
 }
 
-void test_pick() {
-    using namespace transitions;
-    Transition last = DIRECT;
-    uint8_t seen = 0;
-    for (uint32_t r = 0; r < 1000; r++) {
-        const Transition t = pick(0x7F, last, r * 2654435761u >> 7);
-        TEST_ASSERT_NOT_EQUAL(last, t);
-        seen |= 1 << t;
-        last = t;
+// The two line movements at 16 s: over all minute changes of 12 hours, no hand
+// turns faster than 110 degrees per second, and all arrive.
+void test_line_speed() {
+    constexpr uint32_t LONG = 16000, FRAME = 50;
+    for (transitions::Transition t : {transitions::LINE_UP, transitions::WAVE_FIELD}) {
+        float   fastest = 0;
+        uint16_t worst  = 0;
+        for (uint16_t m = 0; m < 720; m++) {
+            const uint16_t next = (m + 1) % 720;
+            clock_animator::begin();
+            at(0);
+            show(m / 60, m % 60, transitions::DIRECT, 0, 0, FEELS[0]);
+            at(1);
+            at(START);
+            show(next / 60, next % 60, t, START, LONG, FEELS[0]);
+            at(START);
+            mailbox::Shown before = shown;
+            for (uint32_t ms = START + FRAME; ms <= START + LONG; ms += FRAME) {
+                at(ms);
+                for (uint8_t i = 0; i < W * H; i++) {
+                    const auto &n = shown.nodes[i], &b = before.nodes[i];
+                    const float step = fmaxf(apart(n.angle1DeciDeg, b.angle1DeciDeg),
+                                             fmaxf(apart(n.angle2DeciDeg, b.angle2DeciDeg), apart(n.angle3DeciDeg, b.angle3DeciDeg)));
+                    if (step * 1000 / FRAME > fastest) { fastest = step * 1000 / FRAME; worst = m; }
+                }
+                before = shown;
+            }
+            for (uint8_t i = 0; i < W * H; i++) {
+                const transitions::Target to = target(next / 60, next % 60, i % W, i / W);
+                TEST_ASSERT_LESS_THAN_FLOAT(0.2f, apart(shown.nodes[i].angle1DeciDeg, uint16_t(to.deg[0] * 10)));
+                TEST_ASSERT_LESS_THAN_FLOAT(0.2f, apart(shown.nodes[i].angle2DeciDeg, uint16_t(to.deg[1] * 10)));
+                TEST_ASSERT_LESS_THAN_FLOAT(0.2f, apart(shown.nodes[i].angle3DeciDeg, uint16_t(to.deg[2] * 10)));
+            }
+        }
+        char text[80];
+        snprintf(text, sizeof(text), "%s: %.1f deg/s, from minute %u:%02u", transitions::name(t), fastest, worst / 60, worst % 60);
+        TEST_MESSAGE(text);
+        TEST_ASSERT_LESS_OR_EQUAL_FLOAT(110, fastest);
     }
-    TEST_ASSERT_EQUAL(0x7F, seen);
-    TEST_ASSERT_EQUAL(LINE_UP, pick(1 << LINE_UP, LINE_UP, 7));    // the only one: always
-    TEST_ASSERT_EQUAL(DIRECT, pick(0, LINE_UP, 7));
 }
 
 // Every color the displays have survives the way to the page and back.
@@ -377,7 +404,7 @@ int main() {
     RUN_TEST(test_endings);
     RUN_TEST(test_small_ways);
     RUN_TEST(test_wave_field);
-    RUN_TEST(test_pick);
+    RUN_TEST(test_line_speed);
     RUN_TEST(test_colors);
     return UNITY_END();
 }

@@ -1,9 +1,8 @@
 #pragma once
 #include <stdint.h>
-#include "choreographies.h"
 #include "color.h"
 #include "mailbox.h"
-#include "transitions.h"
+#include "movements.h"
 
 // The user's settings. Core 0 only.
 //
@@ -80,48 +79,11 @@ enum DigitStyle : uint8_t {
 Result     setDigitStyle(DigitStyle style);
 DigitStyle digitStyle();
 
-// What runs at the minute change. Own NVS key, not for core 1. clock_engine reads
-// it before every change.
-enum Kind : uint8_t {
-    KIND_TRANSITIONS    = 0,    // default
-    KIND_CHOREOGRAPHIES = 1
-};
-Result setKind(Kind kind);
-Kind   kind();
-
-// The transitions. Own NVS key, not for core 1. clock_engine reads it before
-// every change. ERR_RANGE: nothing ticked, or a value outside its range.
-struct Transitions {
-    uint8_t       ticked;       // bit n = transitions::Transition n. Several: a random one each
-                                // time. Only one: always this one
-    uint8_t       durationS;    // MIN..MAX_DURATION_S, for the whole change
-    mailbox::Feel feel;
-};
-constexpr uint8_t     MIN_DURATION_S = 3, MAX_DURATION_S = 20;
-constexpr uint8_t     MIN_SIZE_DEG = 3, MAX_SIZE_DEG = 20;   // Feel::sizeDeg
-constexpr Transitions DEFAULT_TRANSITIONS = {(1 << transitions::COUNT) - 1, 8,
-                                             {40, 40, mailbox::ENDING_SMOOTH, 10}};
-Result             setTransitions(const Transitions& transitions);
-const Transitions& transitions();
-
-// The choreographies. Each one has its own timing and feel.
-struct Dance {
-    uint8_t       durationS;    // MIN..MAX_CHOREOGRAPHY_S, for all of it
-    uint8_t       holdS;        // 0..MAX_HOLD_S of it: how long the figure stands
-    mailbox::Feel feel;         // for the turn to the time. speedUp + brake <= MAX_RAMPS_PCT
-};
-struct Choreographies {
-    uint8_t ticked;                              // bit n = choreographies::Choreography n
-    Dance   dances[choreographies::COUNT];       // by choreographies::Choreography
-};
-constexpr uint8_t        MIN_CHOREOGRAPHY_S = 12, MAX_CHOREOGRAPHY_S = 45, MAX_HOLD_S = 5;
-// About the replica's speed. There, only Star takes longer: it turns once more.
-constexpr Dance          DEFAULT_DANCE = {35, 1, {15, 15, mailbox::ENDING_SMOOTH, 10}};
-constexpr Dance          DEFAULT_STAR  = {45, 1, {15, 15, mailbox::ENDING_SMOOTH, 10}};
-constexpr Choreographies DEFAULT_CHOREOGRAPHIES = {(1 << choreographies::COUNT) - 1,
-                                                   {DEFAULT_DANCE, DEFAULT_DANCE, DEFAULT_DANCE, DEFAULT_DANCE, DEFAULT_STAR}};
-Result                setChoreographies(const Choreographies& choreographies);
-const Choreographies& choreographies();
+// What runs at the minute change, and how it moves (movements.h). Own NVS key, not
+// for core 1. clock_engine reads it before every change. ERR_RANGE: no movement in
+// the mix, or a value outside its range.
+Result                     setMovements(const movements::Settings& movements);
+const movements::Settings& movements();
 
 // How the hands look. Both hands of a display are equal. Own NVS key, not for
 // core 1. clock_engine notices a change.
@@ -133,8 +95,10 @@ struct Look {
     color::Gradient gradient;       // across the whole clock, for hands and background
     uint8_t         lengthPct;      // 30..100 % of the face radius
     uint8_t         width;          // 2..20 px
+    uint16_t        travels;        // 1 = the hands' gradient moves once through the clock with
+                                    // every minute change. 16 bit: no padding
 };
-constexpr Look DEFAULT_LOOK = {0xFFFF, 0xFFFF, 0x0000, 0x0000, color::GRADIENT_NONE, 90, 10};
+constexpr Look DEFAULT_LOOK = {0xFFFF, 0xFFFF, 0x0000, 0x0000, color::GRADIENT_NONE, 90, 10, 1};
 Result      setLook(const Look& look);
 const Look& look();
 
@@ -144,7 +108,7 @@ struct Night {
     uint8_t fromHour, fromMinute;   // local time. May be later than the end: over midnight
     uint8_t toHour, toMinute;       // not the same as the start
     uint8_t brightnessPct;          // 0..100, 0 = displays off
-    uint8_t calm;                   // 1 = only the direct transition
+    uint8_t calm;                   // 1 = only the direct transition, and the colors stand still
 };
 constexpr Night DEFAULT_NIGHT = {0, 22, 0, 7, 0, 10, 1};
 Result       setNight(const Night& night);

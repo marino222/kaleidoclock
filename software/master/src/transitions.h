@@ -57,14 +57,6 @@ mailbox::Fade fade(const Target& target, uint32_t startMs, uint32_t endMs);
 Plan plan(Transition t, mailbox::GridPos pos, uint8_t width, uint8_t height,
           const Target& target, uint32_t startMs, uint32_t durationMs);
 
-// Picks one of the ticked transitions (bit n = transition n), never `last`
-// unless it is the only one. random: any number. Nothing ticked: DIRECT.
-Transition pick(uint8_t ticked, Transition last, uint32_t random);
-
-// The same for any list of `count` entries: the number of the picked bit, 0 if
-// nothing is ticked.
-uint8_t pickBit(uint8_t ticked, uint8_t count, uint8_t last, uint32_t random);
-
 // Short names for USB and the web page: direct turn oppose line right centre wave,
 // and for the ending: smooth swing bounce. nullptr or false if there is no such one.
 const char* name(Transition t);

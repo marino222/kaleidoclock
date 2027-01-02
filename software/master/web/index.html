@@ -27,43 +27,78 @@
 <section id="page-movement" aria-labelledby="title-movement" hidden>
   <header><h2 id="title-movement" tabindex="-1">Movement</h2>
     <button class="icon close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
-  <select id="kind" class="choose" aria-label="At every minute change"><option value="transitions">Transitions</option><option value="choreographies">Choreographies</option></select>
-  <p id="kindNote" class="muted"></p>
-  <div id="transitions">
-    <div id="tiles"></div>
-    <h3>How they move</h3>
-    <div id="feel"></div>
-  </div>
-  <div id="choreographies">
-    <div id="danceTiles"></div>
-    <h3>How they move</h3>
-    <select id="dance" class="choose tight" aria-label="Choreography"><option value="waves">Waves</option><option value="circle">Circle</option><option value="spiral">Spiral</option><option value="loom">Loom</option><option value="star">Star</option></select>
-    <div id="danceFeel"></div>
-    <button id="danceAll" class="button">Use this for all five</button>
-  </div>
+  <select id="level" class="choose" aria-label="Which movements run"><option value="lively">Lively</option><option value="calm">Calm</option><option value="time">Time only</option><option value="mix">My mix</option></select>
+  <p id="levelNote" class="muted" aria-live="polite"></p>
+  <h3>Choreographies</h3>
+  <p class="muted">Long. The hands form a figure first, then turn to the time.</p>
+  <div id="choreographies" class="mv-tiles"></div>
+  <h3>Transitions</h3>
+  <p class="muted">Short. The hands turn straight to the time.</p>
+  <div id="transitions" class="mv-tiles"></div>
+  <p id="galleryNote" class="muted"></p>
+  <h3>Character</h3>
+  <select id="character" class="choose" aria-label="Character"><option value="soft">Soft</option><option value="even">Even</option><option value="brisk">Brisk</option><option value="playful">Playful</option></select>
+  <p id="characterNote" class="muted" aria-live="polite"></p>
+  <label class="slider" for="pace"><b>Pace</b><output id="paceOut"></output></label>
+  <input id="pace" type="range" min="0" max="4">
+  <p class="muted">Makes all movements shorter or longer.</p>
+  <details class="advanced">
+    <summary>Advanced</summary>
+    <label class="field" for="which">Settings of</label>
+    <select id="which"></select>
+    <p id="whichNote" class="muted">Speeding up, braking and ending count for the turn from the figure to the time.</p>
+    <label class="slider" for="mvDuration"><span>Duration</span><output id="mvDurationOut"></output></label>
+    <input id="mvDuration" type="range" min="3" max="45">
+    <p id="durationNote" class="muted"></p>
+    <div id="holdBox">
+      <label class="slider" for="mvHold"><span>Pause on the figure</span><output id="mvHoldOut"></output></label>
+      <input id="mvHold" type="range" min="0" max="5">
+      <p class="muted">How long the figure stands still before the hands turn to the time.</p>
+    </div>
+    <label class="slider" for="mvSpeedup"><span>Speeding up</span><output id="mvSpeedupOut"></output></label>
+    <input id="mvSpeedup" type="range" min="0" max="100">
+    <p class="muted">Higher: a gentler start. 0 %: full speed at once.</p>
+    <div id="brakeBox">
+      <label class="slider" for="mvBrake"><span>Braking</span><output id="mvBrakeOut"></output></label>
+      <input id="mvBrake" type="range" min="0" max="100">
+      <p class="muted">Higher: a gentler stop. 0 %: an abrupt stop.</p>
+    </div>
+    <span class="field">Ending</span>
+    <select id="mvEnding" class="choose" aria-label="Ending"><option value="smooth">Smooth</option><option value="swing">Swing</option><option value="bounce">Bounce</option></select>
+    <p id="endingNote" class="muted" aria-live="polite"></p>
+    <div id="farBox">
+      <label class="slider" for="mvSize"><span>How far</span><output id="mvSizeOut"></output></label>
+      <input id="mvSize" type="range" min="3" max="20">
+    </div>
+    <button id="mvAll" class="button">Apply to all movements</button>
+    <button id="mvReset" class="button">Reset this movement</button>
+    <button id="mvResetAll" class="button">Reset all movements</button>
+  </details>
 </section>
 <section id="page-look" aria-labelledby="title-look" hidden>
   <header><h2 id="title-look" tabindex="-1">Look</h2>
     <button class="icon close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
-  <span class="field">Digits</span>
-  <select id="style" class="choose" aria-label="Digits"><option value="mechanical">Mechanical</option><option value="closed">Closed</option></select>
-  <p id="styleNote" class="muted"></p>
-  <span class="field">Colors</span>
-  <div id="looks" role="radiogroup" aria-label="Colors"></div>
-  <div class="pair">
-    <label class="swatch"><input id="hands" type="color"> Hands</label>
-    <label class="swatch"><input id="back" type="color"> Background</label>
-    <label class="swatch blend"><input id="hands2" type="color"> Hands, to</label>
-    <label class="swatch blend"><input id="back2" type="color"> Background, to</label>
-  </div>
-  <span class="field">Gradient across the clock</span>
-  <select id="gradient" class="choose tight" aria-label="Gradient across the clock">
-    <option value="none">None</option><option value="right">Across</option><option value="down">Down</option><option value="diagonal">Diagonal</option><option value="centre">Centre</option>
-  </select>
-  <label class="slider" for="width"><span>Width</span><output id="widthOut"></output></label>
-  <input id="width" type="range" min="2" max="20">
-  <label class="slider" for="length"><span>Length</span><output id="lengthOut"></output></label>
-  <input id="length" type="range" min="30" max="100">
+  <div id="looks" role="radiogroup" aria-label="Finished looks"></div>
+  <div class="bar-head"><h3>Hands</h3><button id="handsOne" class="pill">One color</button></div>
+  <div id="handsBar" class="bar"><input id="hands" type="color" aria-label="First color of the hands"><input id="hands2" type="color" aria-label="Second color of the hands"><button id="handsAdd" class="pill">+ Gradient</button></div>
+  <label id="travelsBox" class="check"><input id="travels" type="checkbox"><span>Moves with the clock<br><span class="muted">The colors travel once through the clock with every movement.</span></span></label>
+  <div class="bar-head"><h3>Background</h3><button id="backOne" class="pill">One color</button></div>
+  <div id="backBar" class="bar"><input id="back" type="color" aria-label="First color of the background"><input id="back2" type="color" aria-label="Second color of the background"><button id="backAdd" class="pill">+ Gradient</button></div>
+  <details class="advanced">
+    <summary>Advanced</summary>
+    <div id="directionBox">
+      <span class="field">Direction of the gradient</span>
+      <select id="direction" class="choose tight" aria-label="Direction of the gradient"><option value="right">Across</option><option value="down">Down</option><option value="diagonal">Diagonal</option><option value="centre">Centre</option></select>
+      <p id="directionNote" class="muted" aria-live="polite"></p>
+    </div>
+    <span class="field">Digits</span>
+    <select id="style" class="choose" aria-label="Digits"><option value="mechanical">Mechanical</option><option value="closed">Closed</option></select>
+    <p id="styleNote" class="muted" aria-live="polite"></p>
+    <label class="slider" for="width"><span>Width of the hands</span><output id="widthOut"></output></label>
+    <input id="width" type="range" min="2" max="20">
+    <label class="slider" for="length"><span>Length of the hands</span><output id="lengthOut"></output></label>
+    <input id="length" type="range" min="30" max="100">
+  </details>
 </section>
 <section id="page-display" aria-labelledby="title-display" hidden>
   <header><h2 id="title-display" tabindex="-1">Display</h2>
@@ -92,7 +127,7 @@
     <input id="nightBright" type="range" min="0" max="100">
     <p class="muted">The displays show a change for 3 seconds. At 0 % they are off.</p>
     <label class="check"><input id="nightCalm" type="checkbox"> Calm movement</label>
-    <p class="muted">Only the short direct transition, no choreographies.</p>
+    <p class="muted">Only the short direct transition. The colors stand still.</p>
   </div>
   <h3>This page</h3>
   <select id="pageTheme" class="choose" aria-label="Light or dark page">
@@ -199,8 +234,10 @@
 <p id="note" role="status"></p>
 <script src="zones.js"></script>
 <script src="views.js"></script>
-<script src="movement.js"></script>
+<script src="motion.js"></script>
 <script src="app.js"></script>
+<script src="movement.js"></script>
+<script src="look.js"></script>
 <script src="arrange.js"></script>
 <script src="start.js"></script>
 </body>

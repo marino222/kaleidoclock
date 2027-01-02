@@ -156,10 +156,6 @@ Plan plan(Choreography c, mailbox::GridPos pos, uint8_t width, uint8_t height,
     return p;
 }
 
-Choreography pick(uint8_t ticked, Choreography last, uint32_t random) {
-    return Choreography(transitions::pickBit(ticked, COUNT, last, random));
-}
-
 const char* name(Choreography c) { return c < COUNT ? NAMES[c] : nullptr; }
 
 bool fromName(const char* text, Choreography* out) {

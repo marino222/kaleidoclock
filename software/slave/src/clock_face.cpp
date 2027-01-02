@@ -3,6 +3,7 @@
 #include "LGFX_Config.hpp"    // LGFX, LGFX_Sprite
 #include <algorithm>          // std::min, std::max
 #include <cmath>              // floorf, ceilf, sinf, cosf
+#include <cstring>            // memcmp
 
 namespace clock_face {
 
@@ -71,6 +72,8 @@ Hand     hand3;                 // closes a digit. Looks like hand 1
 uint16_t bgColor  = TFT_BLACK;  // from CLOCK_INIT
 bool     twins    = false;      // hands 1 and 2 look the same (configure())
 bool     fullPush = true;       // next draw() sends the full screen (forceFullRedraw())
+bool     recolored = false;     // next draw() sends the hands also where they stand still (configure())
+protocol::ClockInitData known{};   // the current look, as it arrived
 
 constexpr uint8_t MAX_LENGTH_PCT = 100;   // a hand never reaches past the face
 constexpr uint8_t MAX_THICKNESS  = 40;    // px
@@ -199,9 +202,9 @@ void pushRegion(Bounds b) {
 }
 
 // What the glass needs for one hand: the old box + the new box, so neither the
-// trail nor the new position is missed. Empty if the hand did not change.
+// trail nor the new position is missed. Empty if the hand looks as before.
 Bounds changedBox(const Hand& h, uint16_t angle, const Bounds& now) {
-    if (angle == h.lastAngle && h.level == h.lastLevel) return Bounds{};
+    if (angle == h.lastAngle && h.level == h.lastLevel && !recolored) return Bounds{};
     Bounds b = now;
     b.unite(h.last);
     return b;
@@ -246,7 +249,14 @@ void configure(const protocol::ClockInitData& init) {
     configureHand(hand3, init.hand1LengthPct, init.hand1Thickness, init.hand1Color);
     twins = init.hand1Color == init.hand2Color && init.hand1LengthPct == init.hand2LengthPct &&
             init.hand1Thickness == init.hand2Thickness;
-    forceFullRedraw();                     // the background may have changed everywhere
+    // Only other colors of the hands: no full screen, which takes longer than a
+    // frame. The master changes them while the hands move.
+    protocol::ClockInitData before = known;
+    before.hand1Color = init.hand1Color;
+    before.hand2Color = init.hand2Color;
+    if (memcmp(&before, &init, sizeof(init)) == 0) recolored = true;
+    else                                           forceFullRedraw();   // e.g. the background, everywhere
+    known = init;
 }
 
 void forceFullRedraw() {
@@ -294,7 +304,8 @@ void draw(const protocol::ClockNodeData& node) {
     remember(hand1, node.angle1DeciDeg, new1);
     remember(hand2, node.angle2DeciDeg, new2);
     remember(hand3, node.angle3DeciDeg, new3);
-    fullPush = false;
+    fullPush  = false;
+    recolored = false;
 }
 
 }  // namespace clock_face

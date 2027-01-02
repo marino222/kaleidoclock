@@ -91,7 +91,7 @@ From a byte on the bus to a pixel on the screen:
 2. From `CLOCK_UPDATE`, it copies only the angles and levels (how visible a hand is) of its own node.
 3. It writes the new state into the mailbox. A newer value replaces an older one that was not drawn yet.
 4. Core 1 copies the mailbox once per loop. `renderer` decides which screen is shown: a running update first, then errors, then the diagnostic screen, then the clock or the widget.
-5. `clock_face` or `widget_view` draws into the frame buffer and sends only the parts that changed to the display. A full screen takes about 25 ms, too long for 60 FPS.
+5. `clock_face` or `widget_view` draws into the frame buffer and sends only the parts that changed to the display. A full screen takes about 25 ms, too long for 60 FPS. So a `CLOCK_INIT` that only changes the colors of the hands redraws only the hands. The master sends such ones while the hands move.
 
 If no new data arrives, the screen keeps the last state.
 

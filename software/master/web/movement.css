@@ -1,43 +1,16 @@
-/* The "Movement" panel (movement.js). Colours and controls from style.css */
-
-/* The diagram: speed over time. The handles sit on the corners of the plateau */
-.mv-chart { margin-top: .8rem; padding: .6rem 0 .5rem; border-radius: .8rem; background: var(--fill); user-select: none; -webkit-user-select: none; }
-.mv-words { display: flex; justify-content: space-between; gap: .5rem; padding: 0 .75rem; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
-.mv-plot { position: relative; height: 8rem; margin: .5rem 1.4rem; }
-.mv-plot svg { display: block; width: 100%; height: 100%; overflow: visible; fill: none; }
-.mv-plot path { vector-effect: non-scaling-stroke; }
-.mv-area { fill: var(--ink); opacity: .1; }
-.mv-zero { stroke: var(--muted); stroke-width: 1; opacity: .45; }
-.mv-line { stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; }
-/* A large area for the finger around a smaller ring. Only here a swipe does not scroll */
-.mv-handle { position: absolute; width: 2.75rem; height: 2.75rem; margin: -1.375rem; display: grid; place-items: center;
-             border-radius: 50%; cursor: ew-resize; touch-action: none; }
-.mv-handle::before { content: "‹ ›"; display: grid; place-items: center; width: 1.7rem; height: 1.7rem; border-radius: 50%;
-             border: 2px solid var(--ink); background: var(--panel); font-size: .8rem; line-height: 1; white-space: nowrap; }
-.mv-handle:active::before { background: var(--ink); color: var(--panel); }
-.mv-handle:focus-visible { outline: 0; }
-.mv-handle:focus-visible::before { outline: 2px solid var(--ink); outline-offset: 3px; }
-.mv-dots { position: absolute; inset: 0; pointer-events: none; }
-.mv-dot { position: absolute; width: .45rem; height: .45rem; margin: -.225rem; border-radius: 50%; background: var(--ink);
-          box-shadow: 0 0 0 1px var(--panel); pointer-events: none; }
-
-/* The transitions */
-.mv-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.75rem, 1fr)); gap: .75rem .6rem; margin-top: .8rem; }
+/* The gallery of the "Movement" panel (movement.js). Colours and controls from style.css */
+.mv-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: .6rem; margin: .7rem 0 1rem; }
 .mv-tile { position: relative; min-width: 0; }
-.mv-pick { display: block; width: 100%; height: 100%; padding: .35rem; border: 1.5px solid var(--ink); border-radius: .9rem;
-           background: none; text-align: left; cursor: pointer; }
-.mv-pick canvas { display: block; width: 100%; aspect-ratio: 8.3 / 3.3; border-radius: .6rem; background: var(--case); }
-.mv-pick span { display: block; overflow: hidden; margin: .25rem 2.2rem 0 .25rem; font-size: .82rem; line-height: 2rem; white-space: nowrap; text-overflow: ellipsis; }
-.mv-pick[aria-pressed=false] { border-color: var(--line); }
-.mv-pick[aria-pressed=false] canvas, .mv-pick[aria-pressed=false] span { opacity: .4; }
-.mv-pick[aria-pressed=true]::after { content: "✓"; position: absolute; top: -.4rem; right: -.3rem; width: 1.25rem; height: 1.25rem;
-           border-radius: 50%; background: var(--ink); color: var(--panel); box-shadow: 0 0 0 2px var(--panel); font-size: .75rem; line-height: 1.25rem; text-align: center; }
-.mv-play { position: absolute; right: .35rem; bottom: .35rem; display: grid; place-items: center; width: 2rem; height: 2rem; padding: 0;
-           border: 0; border-radius: 50%; background: var(--fill); cursor: pointer; }
-.mv-play::after { content: ""; position: absolute; inset: -.35rem; }    /* a larger area for the finger */
-.mv-play:hover { background: var(--ink); color: var(--panel); }
-.mv-play svg { width: .9rem; height: .9rem; fill: currentColor; }
-.mv-no { animation: mv-no .35s; }    /* the last chosen one can't be left out */
-@keyframes mv-no { 25% { transform: translateX(-5px); } 50% { transform: translateX(4px); } 75% { transform: translateX(-2px); } }
-@media (prefers-reduced-motion: reduce) { .mv-no { animation-name: mv-flash; } }
-@keyframes mv-flash { 50% { opacity: .4; } }
+.mv-pick { display: block; width: 100%; padding: .35rem; border: 1.5px solid transparent; border-radius: .8rem; background: var(--fill); text-align: left; cursor: pointer; }
+.mv-pick canvas { display: block; width: 100%; border-radius: .5rem; background: #1b1c1e; }
+.mv-pick span { display: block; overflow: hidden; margin: .3rem .15rem .1rem; font-size: .8rem; white-space: nowrap; text-overflow: ellipsis; }
+.mv-pick > * { opacity: .5; }
+.on .mv-pick { border-color: var(--ink); }
+.on .mv-pick > *, .now .mv-pick > * { opacity: 1; }
+.now .mv-pick span::before { content: "▸ "; }        /* the clock makes this one right now */
+.mv-tick { position: absolute; top: -.5rem; right: -.4rem; display: grid; place-items: center; width: 1.6rem; height: 1.6rem; padding: 0; border: 1.5px solid var(--muted);
+           border-radius: 50%; background: var(--panel); font-size: 1rem; line-height: 1; cursor: pointer; }
+.mv-tick::before { content: "+"; }
+.mv-tick::after { content: ""; position: absolute; inset: -.5rem; }    /* a larger area for the finger */
+.on .mv-tick { border-color: var(--ink); background: var(--ink); color: var(--panel); }
+.on .mv-tick::before { content: "✓"; font-size: .8rem; }

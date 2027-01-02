@@ -43,6 +43,8 @@ flowchart LR
     sysclock[(system clock)]
     digits
     transitions
+    choreographies
+    movements
     clock_engine
     widget_engine
     settings
@@ -61,7 +63,7 @@ flowchart LR
   usb_cmd --> wifi_link
   web_ui --> wifi_link
   web_ui -- open connection --> replica
-  replica -- live angles --> Browser
+  replica -- live angles, colors --> Browser
   web_ui -- firmware --> master_update
   master_update --> FLASH([unused firmware slot])
   usb_cmd --> settings
@@ -78,6 +80,7 @@ flowchart LR
   digits --> clock_engine
   transitions --> clock_engine
   choreographies --> clock_engine
+  movements --> clock_engine
   wifi_link --> notice
   time_source --> notice
   sysclock --> night_mode
@@ -85,7 +88,7 @@ flowchart LR
   night_mode -- calm --> clock_engine
   notice -- hints --> widget_engine
   settings --> mailbox[(mailbox)]
-  clock_engine -- motion --> mailbox
+  clock_engine -- motion, look per node --> mailbox
   widget_engine -- widget per node --> mailbox
   mailbox -- motion --> clock_animator
   mailbox -- state by grid position --> grid_map
@@ -116,7 +119,7 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `http_server` | The ESP32's web server, but up to 5 connections at once. A silent one doesn't hold up the others | 0 | ✅ |
 | `web_ui` | Serves the web page, the Wi-Fi setup and the time zone | 0 | ✅ |
 | `web_api` | What the page can read and set: movements, look, display, arrangement, tests. Calls the same functions as `usb_cmd` | 0 | ✅ |
-| `replica` | Sends the finished angles to every open web page (at most two), 20 times per second. The page draws the whole clock from them, live. Also says when a movement starts | 0 | ✅ |
+| `replica` | Sends the finished angles to every open web page (at most two), 20 times per second. The page draws the whole clock from them, live. Also says when a movement starts, and sends the travelling colors | 0 | ✅ |
 | `master_update` | Writes a new master firmware into the unused firmware slot and switches to it | 0 | ✅ |
 | `web/` | The page, see [Web page](#web-page) | – | ✅ |
 | `tools/gzip_web.py` | Makes one compressed file out of `web/` before every build | – | ✅ |
@@ -126,10 +129,11 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `notice` | Decides what is on the displays besides the clock: ring, QR code, "No Wi-Fi", "No time", the numbers for the arrangement | 0 | ✅ |
 | `night_mode` | Compares the local time with the hours of the night: darker displays, calm movement | 0 | ✅ |
 | `settings` | The user's settings: layout, orientation, rotation, brightness, repeat period, time zone, digit style, movements, look of the hands, night. Loads them from NVS at boot, stores every change at once | 0 | ✅ |
-| `clock_engine` | Clock mode: decides **what** the hands do and **when**, and writes it as a motion into the mailbox, plus the clock look of every node. Shows the time. `move` and the wave are for tests | 0 | ✅ |
+| `clock_engine` | Clock mode: decides **what** the hands do and **when**, and writes it as a motion into the mailbox, plus the clock look of every node. Moves the travelling colors. Shows the time. `move` and the wave are for tests | 0 | ✅ |
 | `digits` | The shapes of the digits: where the hands of a dial point | 0 | ✅ |
 | `transitions` | The seven ways from one time to the next, as a motion per dial | 0 | ✅ |
 | `choreographies` | The five choreographies: a figure, then the way to the time, as a motion per dial | 0 | ✅ |
+| `movements` | All movements in one list, and their settings: level, mix, pace, timing and feel of each one. Picks the next one | 0 | ✅ |
 | `color` | `ffa500` ↔ RGB565, the color format of the displays. The colors of a gradient | 0 | ✅ |
 | `widget_engine` | Widget mode: builds the widget of one node: elements, where they sit on the display, fonts, texts | 0 | ✅ |
 | `mailbox` | Hand-over between the cores. Holds state, not messages | both | ✅ |
@@ -140,7 +144,7 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `addr_tx` | ADDR chain: `TRUNK` every 100 ms, from the layout | 1 | ✅ |
 | `update_tx` | Slave update: replaces the normal frames by the update rounds | 1 | ✅ |
 
-The protocol comes from [`shared/protocol.h`](../shared/protocol.h). `digits`, `transitions`, `choreographies`, `color`, `clock_animator`, `grid_map` and `scheduler` touch no hardware and are unit-tested on the PC.
+The protocol comes from [`shared/protocol.h`](../shared/protocol.h). `digits`, `transitions`, `choreographies`, `movements`, `color`, `clock_animator`, `grid_map` and `scheduler` touch no hardware and are unit-tested on the PC.
 
 **Why `clock_animator` is on core 1.** Its angles change every frame. On core 0 a Wi-Fi burst could delay them, and the hands would stutter. What changes rarely, the decision, is on core 0 (`clock_engine`).
 
@@ -225,16 +229,18 @@ Plain JavaScript without a library. The browser keeps the page and only loads it
 | `index.html`, `style.css` | Structure and look, light and dark |
 | `app.js` | Talks to the clock. The panels |
 | `views.js` | The clock in the middle, drawn with the real proportions |
-| `movement.js`, `movement.css` | The moving tiles and the speed diagram, for transitions and for choreographies |
+| `movement.js`, `movement.css` | The Movement panel: gallery, character, pace, advanced values, previews |
+| `motion.js` | How the hands move, for the gallery pictures and the previews |
+| `look.js` | The Look panel: finished looks, colors, gradients, advanced values |
 | `arrange.js` | The four sizes. Arrangement by tapping displays 1 and 2 |
 | `start.js` | The guide for a new clock |
 | `zones.js` | Time zone table |
 
-- **Finished colors** (Classic to Meadow) are a list in `app.js`. The clock only stores the colors and the direction of the gradient.
-- **The dots on the speed diagram are the real hands.** The clock sends the start of every movement. The page then computes for each hand where it is on the curve.
+- **Finished looks** (Classic to Meadow) are a list in `look.js`. The clock only stores the colors and the direction of the gradient.
+- **A character** (soft, even, brisk, playful) is a set of values in `movement.js`. The page writes them into each movement. The clock stores the character only as a label.
 - **Light or dark** is stored in the browser: light, dark, like the device, or like the clock (dark at night).
 - **Only changed values are sent.** Two open pages don't overwrite each other.
-- **`movement.js` repeats the math of `clock_animator`, `transitions` and `choreographies`** for the previews. A change there needs the same change here.
+- **`motion.js` repeats the math of `clock_animator`, `transitions` and `choreographies`.** A change there needs the same change here.
 
 ## Showing the time
 
@@ -252,7 +258,30 @@ Two hands can't draw every digit completely. So there are two styles:
 
 While the hands move, every dial shows two of them, also in the closed style. The third hand fades out at the start. It comes back in the last 12 % of the movement, and the unused dials go dark in the same time.
 
-A setting decides what runs at the minute change: a transition or a choreography. The user ticks the ones they like. The clock picks a random one of them, never the same twice in a row.
+A movement runs at the minute change: a transition or a choreography. The level says which ones may run:
+
+| Level | Movements |
+| --- | --- |
+| `lively` (default) | The choreographies |
+| `calm` | The transitions except `direct` |
+| `time` | Only `direct` |
+| `mix` | The user's own choice. Transitions and choreographies together are fine |
+
+The clock picks a random one of them, never the same twice in a row.
+
+### Timing and feel
+
+Every movement has its own:
+
+| Value | Transition | Choreography |
+| --- | --- | --- |
+| Duration of the whole | 3 to 20 s | 12 to 45 s |
+| Pause on the figure | – | 0 to 5 s |
+| Speeding up + braking | at most 100 % | at most 50 % |
+| Ending | `smooth`, `swing` past the target, `bounce` | the same |
+| Size of the ending | 3 to 20° | the same |
+
+`swing` and `bounce` come after the way and take less than a second. The pace (very slow to very fast) stretches or shortens all durations, within the limits above.
 
 ### Transitions
 
@@ -268,8 +297,6 @@ The hands go straight to the new time. In all but `direct` every dial takes part
 | `centre` | A wave, from the centre outwards |
 | `wave` | Like `line`, but every dial is a bit further: the lines form a wave that runs across the clock |
 
-The feel is one setting for all: duration (3 to 20 s), speeding up, braking, and the ending (`smooth`, `swing` past the target, `bounce`). `swing` and `bounce` come after the way and take less than a second. Their size is 3 to 20°.
-
 ### Choreographies
 
 The hands form a figure, pause, then turn to the new time. They end exactly on it, no transition follows.
@@ -282,7 +309,7 @@ The hands form a figure, pause, then turn to the new time. They end exactly on i
 | `loom` | Horizontal lines | Hands against each other, the lower half mirrored |
 | `star` | Diagonals that meet in stars | Hands against each other, two extra turns |
 
-Each one has its own timing and feel: duration of the whole (12 to 45 s), pause on the figure (0 to 5 s), and the same curve and ending as above for the way to the time. Speeding up and braking together take 50 % at most. The way to the figure takes 22 % of the time without the pause.
+Speeding up, braking and ending count for the way to the time. The way to the figure takes 22 % of the time without the pause.
 
 **All hands turn equally fast.** Both hands of a dial keep their angle to each other, or mirror each other, until the one with the shorter way stops. Don't give both the same duration instead: then they drift apart. `course()` picks the speed, so that the last hand arrives at second 0.
 
@@ -292,14 +319,16 @@ To test on the 2x2: `view 6 0` moves it from the top left corner to the last dig
 
 ## Look
 
-Both hands of a display have one color. A gradient runs across the whole clock, for the hands and the background: from the left to the right, down, diagonal, or from the centre outwards. Every display still has a single color, so the slaves need nothing new.
+Both hands of a display have one color. A gradient runs across the whole clock, for the hands and the background: from the left to the right, down, diagonal, or from the centre outwards. Every display has a single color at a time, so the protocol needs nothing extra.
+
+**Travelling colors** (`travels`, default on): with every minute change the gradient of the hands moves once through the clock. It continues in mirrored form, so there is no hard edge, and ends as it started. The background stands still. Only a node whose color changed gets a `CLOCK_INIT`.
 
 ## Night mode
 
 From one time of day until another, in the clock's local time:
 
 - The displays use their own brightness for the night, 0 to 100 %. 0 % turns them off.
-- Calm movement (optional): only `direct`, also if choreographies are chosen.
+- Calm movement (optional): only `direct`, whatever the level. The colors stand still.
 
 While the time is unknown it is day. So the setup is always readable.
 
@@ -332,12 +361,12 @@ One line per command, one reply line. Every setting is stored in NVS at once. Th
 | `clock 1 0` | That node back to the clock |
 | `time` | Back to the time after `wave` or `move` |
 | `style closed` | Digit style: `mechanical` or `closed` |
-| `kind choreographies` | What runs at the minute change: `transitions` or `choreographies` |
-| `transitions turn line` | Which transitions may run. Only one: always that one |
-| `change 8 40 40 swing 10` | Duration in s, speeding up and braking in % of it (at most 100 together), ending `smooth`, `swing` or `bounce`, its size in degrees |
-| `choreographies waves star` | Which choreographies may run |
-| `dance waves 35 1 15 15 smooth 10` | Timing of one choreography, or of `all`: duration and pause in s, then as in `change`, but speeding up and braking at most 50 together |
-| `play line` | Shows a transition or a choreography now: back one minute, then forward again |
+| `level lively` | Which movements run: `lively`, `calm`, `time` or `mix` |
+| `mix waves line` | The movements of the level `mix`, one or more |
+| `pace 2` | 0–4, very slow to very fast |
+| `movement line 16 0 40 40 smooth 3` | One movement: duration and pause in s, speeding up and braking in %, ending `smooth`, `swing` or `bounce`, its size in degrees |
+| `travels 1` | 1 = the hands' gradient travels with every minute change, 0 = it stands still |
+| `play line` | Shows a movement now: back one minute, then forward again |
 | `look ffffff 000000 90 10` | Color of the hands and the background, length in %, width in px. Ends a gradient |
 | `gradient right c9a6ff 160f1c` | From the colors of `look` to these two: `right`, `down`, `diagonal`, `centre`. Or `gradient none` |
 | `night 22:00 07:00 10 1` | Night mode: from, until, brightness in %, 1 = calm movement. `night off`, `night on` |

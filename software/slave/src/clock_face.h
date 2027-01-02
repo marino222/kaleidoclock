@@ -25,7 +25,8 @@ namespace clock_face {
 void begin(LGFX& display, LGFX_Sprite& frame);
 
 // New look from CLOCK_INIT. Lengths are clamped to
-// at most 100 %, thicknesses to 1..40 px. The next draw() sends the full screen.
+// at most 100 %, thicknesses to 1..40 px. The next draw() sends the full screen,
+// or only the hands if nothing but their colors changed.
 void configure(const protocol::ClockInitData& init);
 
 // The glass shows something else (another screen, a rotation). The next

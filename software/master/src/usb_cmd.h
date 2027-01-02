@@ -24,16 +24,20 @@
 //   move 90 180 [ms curve]  all hands to 90 and 180 degrees
 //   time                    back to the time
 //   style closed            digits closed (third hand) or mechanical (two hands)
-//   transitions turn line   which ones may run at the minute change: direct turn
-//                           oppose line right centre wave. Only one: always that one
-//   change 8 50 50 smooth   seconds, speeding up and braking (0..100 each), and
-//                           the ending: smooth swing bounce
-//   kind choreographies     what runs at the minute change: transitions or
-//                           choreographies
-//   choreographies waves star   which ones may run: waves circle spiral loom star
-//   dance waves 35 1 15 15 smooth 10   which one (or all), seconds for all of it,
-//                           seconds of pause on the figure, then as in change
-//   play line               shows a transition or a choreography now
+//   level lively            which movements run at the minute change: lively
+//                           (the choreographies), calm (the transitions except
+//                           direct), time (only direct) or mix (your own)
+//   mix waves line          the movements of the mix, one or more: direct turn
+//                           oppose line right centre wave waves circle spiral
+//                           loom star
+//   pace 2                  0..4, very slow .. very fast
+//   movement line 16 0 40 40 smooth 3   changes one movement: seconds for all of
+//                           it, seconds of pause on the figure, speeding up and
+//                           braking in %, the ending (smooth swing bounce), its
+//                           size in degrees
+//   travels 1               1 = the hands' gradient moves once through the clock
+//                           with every minute change, 0 = it stands still
+//   play line               shows a movement now
 //   look ffffff 000000 90 10  color of the hands and the background, length in %,
 //                           width in px. Ends a gradient
 //   gradient right 000000 ffffff   from the colors of look to these two (hands,

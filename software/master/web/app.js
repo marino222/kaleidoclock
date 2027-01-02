@@ -160,13 +160,18 @@ let from = [], to = [];      // per dial: {a: [3 angles], l: [2 levels]}, or nul
 let stepStart = 0;
 let drawing = false;         // a frame is already requested
 
+// RGB565 in 4 hex digits -> "#rrggbb"
+const css = hex => {
+  const c = parseInt(hex, 16);
+  return "#" + [(c >> 11) * 255 / 31, (c >> 5 & 63) * 255 / 63, (c & 31) * 255 / 31].map(v => Math.round(v).toString(16).padStart(2, "0")).join("");
+};
+
 function openLive() {
   live = new EventSource("/api/live");
   liveHeard = performance.now();
   live.addEventListener("look", e => {
     look = JSON.parse(e.data);
     // Per dial the colors of the background and the hands, 4 hex digits each (RGB565)
-    const css = h => { const c = parseInt(h, 16); return "#" + [(c >> 11) * 255 / 31, (c >> 5 & 63) * 255 / 63, (c & 31) * 255 / 31].map(v => Math.round(v).toString(16).padStart(2, "0")).join(""); };
     const all = look.colors.match(/.{4}/g).map(css);
     look.backs = all.filter((_, i) => i % 2 === 0);
     look.hands = all.filter((_, i) => i % 2);
@@ -175,9 +180,14 @@ function openLive() {
     showLook();
   });
   live.addEventListener("hands", e => takeHands(e.data));
+  live.addEventListener("colors", e => {                // the hands' colors travel
+    if (!look) return;
+    look.hands = e.data.match(/.{4}/g).map(css);
+    showLook();
+  });
   live.addEventListener("move", e => {
-    const m = JSON.parse(e.data), list = lists[Motion.isDance(m.name) ? "choreographies" : "transitions"];
-    list.feel.run(m.name, m.time, m.at - STEP_MS, m.total);   // the picture is that late
+    const m = JSON.parse(e.data);
+    Movement.mark(m.name, m.total - m.at);
   });
   live.onerror = () => {
     $("clock").classList.add("old");
@@ -213,7 +223,7 @@ function takeHands(text) {
   to = next;
   stepStart = performance.now();
   $("clock").classList.remove("old");
-  $("liveNote").hidden = true;
+  if (!Movement.isPreviewing()) $("liveNote").hidden = true;
   requestDraw();
   drawRunning();
 }
@@ -239,6 +249,7 @@ function requestDraw() {
 
 function drawLive() {
   drawing = false;
+  if (Movement.isPreviewing()) return;                  // movement.js draws
   const p = progress();
   view.setDials(between(p));
   if (p < 1) requestDraw();
@@ -301,7 +312,7 @@ function showPanel() {
     if (name) $("title-" + name).focus({ preventScroll: true });
     else document.querySelector(`#stage [href="#${before}"]`)?.focus({ preventScroll: true });
     if (name === "wifi" && !scanning) scan();
-    showKind();
+    if (name !== "movement") Movement.endPreview();
     if (name === "arrange") beginArrange();
     if (before === "arrange") endArrange();
   };
@@ -348,64 +359,9 @@ function showChoices() {
 
 // --- Settings: read once, and again when the page comes back to the front ---
 
-// The two kinds of movement, each with its tiles and its curve (movement.js). The
-// page shows the kind that the clock uses. The keys are also the API's names.
-const play = name => send("/api/play", { name }, "Plays as soon as the hands rest.");
-function createList(kind, tilesBox, feelBox) {
-  const path = "/api/" + kind;
-  const list = { ticked: [] };     // names of the chosen ones
-  list.tiles = createTiles($(tilesBox), kind, {
-    onToggle: names => { list.ticked = names; send(path, { ticked: names.join(" ") }); },
-    onPlay: name => { if (list.choose) list.choose(name); play(name); },
-  });
-  const feelOf = s => ({ duration: s.duration, hold: s.hold, speedup: s.speedup, brake: s.brake, ending: s.ending, size: s.size });
-  list.setTicked = s => { list.ticked = s.ticked.split(" "); list.tiles.set(list.ticked); };
-  if (kind === "transitions") {             // one feel for all of them
-    list.feel = createFeel($(feelBox), kind, changed => { send(path, changed); list.tiles.feel(list.feel.get()); });
-    list.set = s => { list.setTicked(s); list.feel.set(feelOf(s)); list.tiles.feel(list.feel.get()); };
-    return list;
-  }
-  // Every choreography has its own. #dance says which one the diagram shows.
-  const feels = {}, names = [...$("dance").options].map(o => o.value);
-  list.feel = createFeel($(feelBox), kind, changed => {
-    const name = $("dance").value;
-    Object.assign(feels[name], changed);
-    list.tiles.feel(feels[name], name);
-    send(path, { name, ...changed });
-  });
-  list.choose = name => { $("dance").value = name; showChoices(); list.feel.set(feels[name]); list.feel.show(name); };
-  $("dance").onchange = () => list.choose($("dance").value);
-  $("danceAll").onclick = async () => {
-    const { hold, ...rest } = list.feel.get();
-    if (await send(path, { hold, ...rest }, "All five move like this now.")) loadSettings();
-  };
-  list.set = s => {
-    list.setTicked(s);
-    for (const name of names) { feels[name] = feelOf(s[name]); list.tiles.feel(feels[name], name); }
-    list.choose($("dance").value);
-  };
-  return list;
-}
-const lists = { transitions: createList("transitions", "tiles", "feel"),
-                choreographies: createList("choreographies", "danceTiles", "danceFeel") };
-
-function showKind() {
-  const kind = $("kind").value;
-  for (const [name, { tiles }] of Object.entries(lists)) {
-    $(name).hidden = name !== kind;
-    tiles.show(shown === "movement" && name === kind);
-  }
-  $("kindNote").textContent = (kind === "transitions" ? "The hands go straight to the new time."
-    : "The hands form a figure first. Then they turn to the new time.") + " The clock picks one of the chosen at random.";
-}
-$("kind").onchange = () => { showKind(); send("/api/kind", values("kind")); };
-
-const UNITS = { width: " px", length: " %", brightness: " %", nightBright: " %", speed: " °/s", deg1: "°", deg2: "°" };
-const showValue = id => {
-  const e = $(id);
-  $(id + "Out").textContent = e.value + UNITS[id];
-  e.style.setProperty("--part", (e.value - e.min) / (e.max - e.min) * 100 + "%");
-};
+const UNITS = { width: " px", length: " %", mvDuration: " s", mvHold: " s", mvSpeedup: " %", mvBrake: " %", mvSize: "°", brightness: " %", nightBright: " %", speed: " °/s", deg1: "°", deg2: "°" };
+const showPart = id => { const e = $(id); e.style.setProperty("--part", (e.value - e.min) / (e.max - e.min) * 100 + "%"); };
+const showValue = id => { $(id + "Out").textContent = $(id).value + UNITS[id]; showPart(id); };
 for (const id in UNITS) {
   $(id).addEventListener("input", () => showValue(id));
   showValue(id);
@@ -416,10 +372,9 @@ async function loadSettings() {
     const s = await (await fetch("/api/settings")).json();
     if (document.querySelector("input[type=range]:active")) { setTimeout(loadSettings, 500); return; }   // not under a finger
     revision = s.revision;
-    lists.transitions.set(s);
-    lists.choreographies.set(s.choreographies);
-    for (const id of ["kind", "style", "hands", "hands2", "back", "back2", "gradient", "width", "length",
-                      "brightness", "rotation", "vertical"]) $(id).value = s[id];
+    Movement.set(s.movements);
+    Look.set(s);
+    for (const id of ["brightness", "rotation", "vertical"]) $(id).value = s[id];
     $("nightOn").checked = s.night.on;
     $("nightFrom").value = s.night.from;
     $("nightTo").value = s.night.to;
@@ -430,25 +385,18 @@ async function loadSettings() {
     $("row0last").value = s.row0last;
     $("pos0last").value = s.pos0last;
     showGrid(s);
-    showKind();
     showChoices();
-    markLook();
+    Movement.show();
     sayValues();
   } catch { setTimeout(loadSettings, 3000); }
 }
 
 // The values next to the clock.
 function sayValues() {
-  const kind = $("kind").value, { ticked } = lists[kind];
-  $("sayMovement").textContent = `${ticked.length} ${ticked.length === 1 ? kind.slice(0, -1).replace("ie", "y") : kind}`;
-  $("sayLook").textContent = $("style").selectedOptions[0].text;
   $("sayDisplay").textContent = `${$("brightness").value} %` + ($("nightOn").checked ? `, night from ${$("nightFrom").value}` : "");
   $("nightSay").textContent = $("nightOn").checked ? `Every night from ${$("nightFrom").value} until ${$("nightTo").value}, in the clock's local time.`
     : "Darker and calmer during the hours you choose.";
   $("nightBox").hidden = !$("nightOn").checked;
-  $("styleNote").textContent = $("style").value === "closed"
-    ? "A third hand closes the gaps in 3, 4, 6, 8 and 9. Unused dials go dark."
-    : "Two hands per dial, as in a real clock. Some digits have a small gap.";
 }
 
 // Sends values. If the clock refuses them, the page shows what really applies.
@@ -459,47 +407,6 @@ async function send(path, values, text = "Saved.") {
 
 const values = (...ids) => Object.fromEntries(ids.map(id => [id, $(id).value]));
 
-$("style").onchange = () => send("/api/style", values("style"));
-// Only the changed value: this page may not know what another one has just set.
-for (const id of ["hands", "hands2", "back", "back2", "width", "length"]) $(id).onchange = () => { markLook(); send("/api/look", values(id)); };
-// The first time a gradient would end in the color it starts with: then it gets a visible end.
-$("gradient").onchange = () => {
-  const sent = ["gradient"];
-  if ($("gradient").value !== "none" && $("hands").value === $("hands2").value && $("back").value === $("back2").value) {
-    [$("hands2").value, $("back2").value] = ["#d3c1ff", $("back").value];
-    sent.push("hands2", "back2");
-  }
-  markLook();
-  send("/api/look", values(...sent));
-};
-
-// Finished colors: hands, background. With a gradient also its direction and the
-// two colors at its end. Width and length stay as they are.
-const LOOKS = [["Classic", "#ffffff", "#000000"], ["Sage", "#fffaf0", "#76967c"],
-               ["Lilac", "#3a2d5c", "#d9ccf2"], ["Apricot", "#ffc7a6", "#21120f"],
-               ["Sunset", "#ffc49b", "#160f1c", "right", "#c9a6ff", "#160f1c"],
-               ["Aurora", "#b6f2d0", "#0b1420", "diagonal", "#a9c4ff", "#0b1420"],
-               ["Mist", "#2f3350", "#f6cfd8", "right", "#2f3350", "#c3d6f5"],
-               ["Meadow", "#24402f", "#f3ecc0", "diagonal", "#24402f", "#b5dcc0"]]
-  .map(([name, hands, back, gradient = "none", hands2 = hands, back2 = back]) => ({ name, hands, back, gradient, hands2, back2 }));
-LOOKS.forEach(({ name, ...look }, i) => {
-  const b = document.createElement("button"), sloped = look.gradient === "diagonal" ? 1 : 0;
-  const blend = (id, from, to) => `<linearGradient id="look-${id}${i}" gradientUnits="userSpaceOnUse" x1="4" y1="${sloped * 4}" x2="36" y2="${sloped * 36}"><stop stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient>`;
-  b.innerHTML = `<svg viewBox="0 0 40 40" aria-hidden="true">${blend("back", look.back, look.back2)}${blend("hand", look.hands, look.hands2)}<circle cx="20" cy="20" r="19" fill="url(#look-back${i})"/><path d="M6 20h14v-14M20 20l10 10" stroke="url(#look-hand${i})"/></svg>${name}`;
-  b.setAttribute("role", "radio");
-  b.onclick = () => { for (const id in look) $(id).value = look[id]; showChoices(); markLook(); send("/api/look", look); };
-  $("looks").append(b);
-});
-
-// The clock stores 5 or 6 bits per color, so what comes back is a little different.
-function markLook() {
-  const near = (a, b) => [1, 3, 5].every(i => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) < 8);
-  const shows = $("gradient").value;
-  const ids = shows === "none" ? ["hands", "back"] : ["hands", "back", "hands2", "back2"];
-  LOOKS.forEach((look, i) =>
-    $("looks").children[i].setAttribute("aria-checked", look.gradient === shows && ids.every(id => near($(id).value, look[id]))));
-  for (const e of document.querySelectorAll(".blend")) e.hidden = shows === "none";
-}
 for (const id of ["brightness", "rotation"]) $(id).onchange = () => send("/api/display", values(id));
 
 // --- Night ---
@@ -579,8 +486,7 @@ function tapped(i) {
   if (shown === "arrange") { tapArrange(i); return; }
   if (!look || !to.length) return;
   if (shown !== "developer") {
-    const kind = $("kind").value, { ticked } = lists[kind];
-    if (ticked.length) lists[kind].tiles.play(ticked[Math.floor(Math.random() * ticked.length)]);
+    Movement.playAny();
     return;
   }
   if (i < 0) return;

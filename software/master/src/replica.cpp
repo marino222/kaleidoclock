@@ -25,6 +25,7 @@ struct Viewer {
     NetworkClient client;
     bool          open     = false;
     bool          hasLook  = false;     // got the current look
+    uint16_t      colors   = 0;         // the last ones it got, clock_engine::colorSteps()
     uint16_t      movement = 0;         // the last one it heard of, clock_engine::Movement::id
     uint32_t      lastOkMs = 0;         // when it last took something
     char          rest[MAX_MESSAGE];    // the end of a message that went out only in part
@@ -109,6 +110,17 @@ size_t writeLook() {
     return p + 4 - message;
 }
 
+// Only the hands' colors, 4 hex digits per dial: while they travel through the clock.
+size_t writeColors() {
+    char* p = message + snprintf(message, sizeof(message), "event: colors\ndata: ");
+    for (uint8_t i = 0; i < look.width * look.height; i++) {
+        p = writeHex(p, clock_engine::lookAt({uint8_t(i % look.width), uint8_t(i / look.width)}).hand1Color, 4);
+    }
+    *p++ = '\n';
+    *p++ = '\n';
+    return p - message;
+}
+
 // The minute change that runs: which one, where to, how far it is, how long it takes.
 size_t writeMovement(const clock_engine::Movement& m, uint32_t atMs) {
     return snprintf(message, sizeof(message),
@@ -191,6 +203,13 @@ void poll() {
         if (!v.open || v.hasLook) continue;
         if (length == 0) length = writeLook();
         v.hasLook = send(v, message, length);
+        if (v.hasLook) v.colors = clock_engine::colorSteps();
+    }
+    length = 0;
+    for (Viewer& v : viewers) {
+        if (!v.open || !v.hasLook || v.colors == clock_engine::colorSteps()) continue;
+        if (length == 0) length = writeColors();
+        if (send(v, message, length)) v.colors = clock_engine::colorSteps();
     }
     const clock_engine::Movement& m = clock_engine::movement();
     const uint32_t atMs = millis() - m.startMs;

@@ -79,9 +79,7 @@ constexpr const char* NVS_NAMESPACE = "clock72";
 constexpr const char* NVS_KEY       = "values";
 constexpr const char* NVS_KEY_ZONE  = "zone";
 constexpr const char* NVS_KEY_STYLE = "style";
-constexpr const char* NVS_KEY_TRANSITIONS = "transitions";
-constexpr const char* NVS_KEY_CHOREOGRAPHIES = "choreos";   // 15 characters at most
-constexpr const char* NVS_KEY_KIND  = "kind";
+constexpr const char* NVS_KEY_MOVEMENTS = "movements";   // 15 characters at most
 constexpr const char* NVS_KEY_LOOK  = "look";
 constexpr const char* NVS_KEY_NIGHT = "night";
 
@@ -89,9 +87,7 @@ Preferences nvs;
 Values      current;
 char        zone[MAX_TIME_ZONE + 1];
 DigitStyle  style;
-Transitions change;   // transitions()
-Choreographies dance; // choreographies()
-Kind        what;     // kind()
+movements::Settings moves;   // movements()
 Look        hands;    // look()
 Night       dark;     // night()
 bool        dim = false;    // setDimmed()
@@ -106,28 +102,6 @@ bool valid(const Values& v) {
            v.rotation <= 3 && v.brightnessPct <= 100 && v.repeatS >= 1 && v.repeatS <= 60;
 }
 
-bool valid(const mailbox::Feel& f) {
-    return f.speedUp + f.brake <= 100 && f.ending <= mailbox::ENDING_BOUNCE &&
-           f.sizeDeg >= MIN_SIZE_DEG && f.sizeDeg <= MAX_SIZE_DEG;
-}
-
-bool valid(const Transitions& t) {
-    return t.ticked != 0 && t.ticked < (1 << transitions::COUNT) && t.durationS >= MIN_DURATION_S &&
-           t.durationS <= MAX_DURATION_S && valid(t.feel);
-}
-
-bool valid(const Dance& d) {
-    return d.durationS >= MIN_CHOREOGRAPHY_S && d.durationS <= MAX_CHOREOGRAPHY_S && d.holdS <= MAX_HOLD_S &&
-           valid(d.feel) && d.feel.speedUp + d.feel.brake <= ::choreographies::MAX_RAMPS_PCT;
-}
-
-bool valid(const Choreographies& c) {
-    for (const Dance& d : c.dances) {
-        if (!valid(d)) return false;
-    }
-    return c.ticked != 0 && c.ticked < (1 << choreographies::COUNT);
-}
-
 bool valid(const Night& n) {
     return n.on <= 1 && n.calm <= 1 && n.fromHour < 24 && n.toHour < 24 && n.fromMinute < 60 && n.toMinute < 60 &&
            n.brightnessPct <= 100 && (n.fromHour != n.toHour || n.fromMinute != n.toMinute);
@@ -135,7 +109,7 @@ bool valid(const Night& n) {
 
 bool valid(const Look& l) {
     return l.lengthPct >= 30 && l.lengthPct <= 100 && l.width >= 2 && l.width <= 20 &&
-           l.gradient <= color::GRADIENT_CENTRE;
+           l.gradient <= color::GRADIENT_CENTRE && l.travels <= 1;
 }
 
 // Loads one struct from its own key, or `fallback` if it is missing, has another
@@ -189,9 +163,7 @@ Result apply(const Values& v) {
 void begin() {
     nvs.begin(NVS_NAMESPACE, false);
     current = load(NVS_KEY, DEFAULTS);
-    change  = load(NVS_KEY_TRANSITIONS, DEFAULT_TRANSITIONS);
-    dance   = load(NVS_KEY_CHOREOGRAPHIES, DEFAULT_CHOREOGRAPHIES);
-    what    = nvs.getUChar(NVS_KEY_KIND, KIND_TRANSITIONS) == KIND_CHOREOGRAPHIES ? KIND_CHOREOGRAPHIES : KIND_TRANSITIONS;
+    moves   = load(NVS_KEY_MOVEMENTS, ::movements::DEFAULTS);
     hands   = load(NVS_KEY_LOOK, DEFAULT_LOOK);
     dark    = load(NVS_KEY_NIGHT, DEFAULT_NIGHT);
     if (!nvs.isKey(NVS_KEY_ZONE) || nvs.getString(NVS_KEY_ZONE, zone, sizeof(zone)) == 0 || !validZone(zone)) {
@@ -226,22 +198,8 @@ Result setDigitStyle(DigitStyle newStyle) {
 
 DigitStyle digitStyle() { return style; }
 
-Result setKind(Kind newKind) {
-    if (newKind > KIND_CHOREOGRAPHIES) return ERR_RANGE;
-    if (newKind == what) return OK;
-    what = newKind;
-    changes++;
-    nvs.putUChar(NVS_KEY_KIND, what);
-    return OK;
-}
-
-Kind kind() { return what; }
-
-Result                setChoreographies(const Choreographies& c) { return storeIfNew(NVS_KEY_CHOREOGRAPHIES, dance, c); }
-const Choreographies& choreographies()                           { return dance; }
-
-Result             setTransitions(const Transitions& t) { return storeIfNew(NVS_KEY_TRANSITIONS, change, t); }
-const Transitions& transitions()                        { return change; }
+Result                     setMovements(const movements::Settings& m) { return storeIfNew(NVS_KEY_MOVEMENTS, moves, m); }
+const movements::Settings& movements()                                { return moves; }
 
 Result      setLook(const Look& l) { return storeIfNew(NVS_KEY_LOOK, hands, l); }
 const Look& look()                 { return hands; }

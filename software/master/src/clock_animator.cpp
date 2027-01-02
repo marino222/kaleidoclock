@@ -39,6 +39,9 @@ float easeInOut(float p) {   // cubic
     return p < 0.5f ? 4 * p * p * p : 1 - powf(-2 * p + 2, 3) / 2;
 }
 
+// Softer than easeInOut(): the top speed is 1.9 times the average one, not 3 times.
+float gentle(float p) { return p * p * p * (p * (6 * p - 15) + 10); }
+
 // As a stepper motor with the same acceleration for every way, CURVE_STEPPER.
 float stepper(float p, float way) {
     const float share = sqrtf(fabsf(way) / 180);     // the time for this way, as a share of the one for 180
@@ -134,7 +137,7 @@ float feelWay(const mailbox::Feel& f, float p, float wayMs) {
     return upAndDown(p, f.speedUp * percent, f.ending == mailbox::ENDING_BOUNCE ? 0 : f.brake * percent);
 }
 
-constexpr float JOIN_TIME = 0.35f;   // LINE_UP: share of the time to join the line, and to leave it
+constexpr float JOIN_TIME = 0.4f;    // LINE_UP: share of the time to join the line, and to leave it
 
 // Where a hand of a LINE_UP segment is at p, on its way from `from` to `to`. The
 // line turns all the time. The hand closes its distance to it, stays on it for a
@@ -142,8 +145,8 @@ constexpr float JOIN_TIME = 0.35f;   // LINE_UP: share of the time to join the l
 float lineUp(const Segment& s, float line, float from, float to, float p, float wayMs) {
     const float turn = 360.0f * s.extraTurns * (s.direction == mailbox::DIRECTION_CCW ? -1 : 1);
     float beside = 0;                // the hand's distance to the line
-    if (p < JOIN_TIME)     beside = shortest(from - line) * (1 - easeInOut(p / JOIN_TIME));
-    if (p > 1 - JOIN_TIME) beside = shortest(to - line) * easeInOut((p - 1 + JOIN_TIME) / JOIN_TIME);
+    if (p < JOIN_TIME)     beside = shortest(from - line) * (1 - gentle(p / JOIN_TIME));
+    if (p > 1 - JOIN_TIME) beside = shortest(to - line) * gentle((p - 1 + JOIN_TIME) / JOIN_TIME);
     return line + turn * feelWay(motion->feel, p, wayMs) + beside;
 }
 

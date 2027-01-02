@@ -7,10 +7,11 @@
 // The page shows the whole grid, by grid position. So the 2x2 with the layout
 // 8 x 3 still gives all 24 dials, whatever settings::setView() says.
 //
-// One open connection per page (GET /api/live, server-sent events). Two kinds
-// of messages:
+// One open connection per page (GET /api/live, server-sent events).
+// Messages:
 //   look   JSON: grid size, colors and sizes of the hands, and
 //          settings::revision(). First, and again after every change of a setting
+//   colors the colors of the hands, while they travel with a minute change
 //   hands  the angles and levels of all dials, and which dials show a widget
 //
 // Sending never waits. If a page is too slow, it misses an update and gets the

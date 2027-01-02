@@ -25,6 +25,9 @@ const char* name(Gradient g);                       // "none", "right", "down", 
 bool        fromName(const char* text, Gradient* out);
 
 // The color of the display at column x, row y. `first` if there is no gradient.
-uint16_t at(Gradient g, uint16_t first, uint16_t last, uint8_t x, uint8_t y, uint8_t width, uint8_t height);
+// travelled 0..1: the gradient moves through the clock, and back in mirrored form, so
+// there is never a hard edge. At 1 it looks as at 0 again.
+uint16_t at(Gradient g, uint16_t first, uint16_t last, uint8_t x, uint8_t y, uint8_t width, uint8_t height,
+            float travelled = 0);
 
 }  // namespace color

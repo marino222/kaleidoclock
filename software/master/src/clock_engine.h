@@ -1,8 +1,7 @@
 #pragma once
 #include <stdint.h>
-#include "choreographies.h"
 #include "mailbox.h"
-#include "transitions.h"
+#include "movements.h"
 
 // Clock mode: decides what the hands do and when. Core 0.
 //
@@ -12,8 +11,8 @@
 // Three motions:
 //   time   the digits (digits.h). Runs after power-on. Each minute change
 //          starts early and ends exactly at second 0. Between them the hands rest.
-//          transitions.h and choreographies.h have the ways there,
-//          settings::kind() says which of the two run.
+//          movements.h says which ways there may run. The colors can travel
+//          with them (settings::Look)
 //          A grid without digits shows a pattern instead, another one every minute
 //   wave   test pattern: shows ramps, sync and orientation in one movement
 //   move   all hands to fixed angles
@@ -26,13 +25,17 @@ namespace clock_engine {
 void begin();
 
 // The look of the node at `pos`: colors, lengths and widths of the hands. Hand 3
-// looks like hand 1. With a gradient (settings::Look) every node has its own colors.
+// looks like hand 1. With a gradient (settings::Look) every node has its own colors,
+// and while they travel, its own color now.
 protocol::ClockInitData lookAt(mailbox::GridPos pos);
+
+// Counts up whenever travelling colors changed a node. For the web page's live view.
+uint16_t colorSteps();
 
 // The latest minute change, also one by play(). For the web page, which shows it.
 struct Movement {
     uint16_t    id;             // counts up. 0 = none yet
-    const char* name;           // as in transitions::name(), choreographies::name()
+    const char* name;           // as in movements::name()
     uint8_t     hour, minute;   // where the hands go
     uint32_t    startMs, ms;    // millis()
 };
@@ -54,12 +57,11 @@ void showTime();
 // then puts the ring on the displays.
 bool isWaiting();
 
-// Shows a transition or a choreography: the hands go back one minute and come
+// Shows a movement: the hands go back one minute and come
 // forward again with it. If a minute change is running or comes too soon, they
 // wait for it, or it takes this one. Ends a wave or a move.
 // False if the time is unknown.
-bool play(transitions::Transition t);
-bool play(choreographies::Choreography c);
+bool play(movements::Number movement);
 
 // What runs instead of the time: "wave", "move", or "" for the time.
 const char* test();

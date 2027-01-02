@@ -68,23 +68,6 @@ Plan plan(Transition t, mailbox::GridPos pos, uint8_t width, uint8_t height,
     return p;
 }
 
-uint8_t pickBit(uint8_t ticked, uint8_t count, uint8_t last, uint32_t random) {
-    ticked &= (1 << count) - 1;
-    if (last < count && (ticked & ~(1 << last))) ticked &= ~(1 << last);   // others are ticked: not the same again
-    uint8_t chosen = 0;
-    for (uint8_t i = 0; i < count; i++) chosen += (ticked >> i) & 1;
-    if (chosen == 0) return 0;
-    uint8_t n = random % chosen;
-    for (uint8_t i = 0; i < count; i++) {
-        if (((ticked >> i) & 1) && n-- == 0) return i;
-    }
-    return 0;
-}
-
-Transition pick(uint8_t ticked, Transition last, uint32_t random) {
-    return Transition(pickBit(ticked, COUNT, last, random));
-}
-
 const char* name(Transition t)      { return t < COUNT ? NAMES[t] : nullptr; }
 const char* name(mailbox::Ending e) { return e <= mailbox::ENDING_BOUNCE ? ENDINGS[e] : nullptr; }
 

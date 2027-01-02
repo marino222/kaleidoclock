@@ -6,9 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <esp_log.h>
-#include "choreographies.h"
 #include "clock_engine.h"
 #include "color.h"
+#include "movements.h"
 #include "settings.h"
 #include "time_source.h"
 #include "transitions.h"
@@ -206,81 +206,68 @@ void cmdStyle() {
     else                                                         Serial.println("error syntax");
 }
 
-// The rest of the line: names of a list. One: the type of its entries.
-template <typename One>
-bool parseTicked(uint8_t* ticked, bool (*fromName)(const char*, One*)) {
-    *ticked = 0;
-    for (const char* word = next(); word != nullptr; word = next()) {
-        One one;
-        if (!fromName(word, &one)) return false;
-        *ticked |= 1 << one;
-    }
-    return true;
-}
-
 // <speed up %> <brake %> <ending> <size in degrees>
 bool parseFeel(mailbox::Feel* f) {
     return parseByte(next(), &f->speedUp) && parseByte(next(), &f->brake) && transitions::fromName(next(), &f->ending) &&
            parseByte(next(), &f->sizeDeg);
 }
 
-// transitions <name> <name> ...
-void cmdTransitions() {
-    settings::Transitions t = settings::transitions();
-    if (!parseTicked<transitions::Transition>(&t.ticked, transitions::fromName)) { Serial.println("error syntax"); return; }
-    reply(settings::setTransitions(t));
+// level <lively|calm|time|mix>
+void cmdLevel() {
+    movements::Settings m = settings::movements();
+    if (!movements::fromName(next(), &m.level)) { Serial.println("error syntax"); return; }
+    reply(settings::setMovements(m));
 }
 
-// change <seconds> <feel>
-void cmdChange() {
-    settings::Transitions t = settings::transitions();
-    if (!parseByte(next(), &t.durationS) || !parseFeel(&t.feel)) { Serial.println("error syntax"); return; }
-    reply(settings::setTransitions(t));
+// mix <name> <name> ...
+void cmdMix() {
+    movements::Settings m = settings::movements();
+    m.mix = 0;
+    for (const char* word = next(); word != nullptr; word = next()) {
+        movements::Number n;
+        if (!movements::fromName(word, &n)) { Serial.println("error syntax"); return; }
+        m.mix |= 1 << n;
+    }
+    reply(settings::setMovements(m));   // no name at all: ERR_RANGE
 }
 
-// choreographies <name> <name> ...
-void cmdChoreographies() {
-    settings::Choreographies c = settings::choreographies();
-    if (!parseTicked<choreographies::Choreography>(&c.ticked, choreographies::fromName)) { Serial.println("error syntax"); return; }
-    reply(settings::setChoreographies(c));
+// pace <0..4>
+void cmdPace() {
+    movements::Settings m = settings::movements();
+    uint8_t pace;
+    if (!parseByte(next(), &pace)) { Serial.println("error syntax"); return; }
+    m.pace = pace;
+    reply(settings::setMovements(m));
 }
 
-// dance <name or all> <seconds> <seconds of pause> <feel>
-void cmdDance() {
-    settings::Choreographies c = settings::choreographies();
-    const char* word = next();
-    const bool  all  = word != nullptr && strcmp(word, "all") == 0;
-    choreographies::Choreography one = choreographies::COUNT;
-    settings::Dance d;
-    if ((!all && !choreographies::fromName(word, &one)) || !parseByte(next(), &d.durationS) || !parseByte(next(), &d.holdS) ||
-        !parseFeel(&d.feel)) {
+// movement <name> <seconds> <seconds of pause> <feel>
+void cmdMovement() {
+    movements::Settings m = settings::movements();
+    movements::Number   n;
+    movements::Movement one;
+    if (!movements::fromName(next(), &n) || !parseByte(next(), &one.durationS) || !parseByte(next(), &one.holdS) ||
+        !parseFeel(&one.feel)) {
         Serial.println("error syntax");
         return;
     }
-    for (uint8_t i = 0; i < choreographies::COUNT; i++) {
-        if (all || i == one) c.dances[i] = d;
-    }
-    reply(settings::setChoreographies(c));
+    m.each[n] = one;
+    reply(settings::setMovements(m));
 }
 
-// kind transitions / kind choreographies
-void cmdKind() {
-    const char* word = next();
-    if      (word != nullptr && strcmp(word, "transitions") == 0)    reply(settings::setKind(settings::KIND_TRANSITIONS));
-    else if (word != nullptr && strcmp(word, "choreographies") == 0) reply(settings::setKind(settings::KIND_CHOREOGRAPHIES));
-    else                                                             Serial.println("error syntax");
+// travels 0 / travels 1
+void cmdTravels() {
+    settings::Look l = settings::look();
+    uint8_t travels;
+    if (!parseByte(next(), &travels)) { Serial.println("error syntax"); return; }
+    l.travels = travels;
+    reply(settings::setLook(l));
 }
 
-// play <name of a transition or a choreography>
+// play <name of a movement>
 void cmdPlay() {
-    const char* word = next();
-    transitions::Transition      t;
-    choreographies::Choreography c;
-    bool played;
-    if      (transitions::fromName(word, &t))    played = clock_engine::play(t);
-    else if (choreographies::fromName(word, &c)) played = clock_engine::play(c);
-    else { Serial.println("error syntax"); return; }
-    Serial.println(played ? "ok" : "error no time");
+    movements::Number n;
+    if (!movements::fromName(next(), &n)) { Serial.println("error syntax"); return; }
+    Serial.println(clock_engine::play(n) ? "ok" : "error no time");
 }
 
 // look <hands> <background> <length %> <width px>
@@ -476,22 +463,16 @@ void cmdInfo() {
     for (uint8_t i = 0; i < v.rowCount; i++) Serial.printf(" %u", v.rowLengths[i]);
     Serial.printf(" | rotation %u | brightness %u | repeat %u", v.rotation, v.brightnessPct, v.repeatS);
     Serial.printf(" | style %s", settings::digitStyle() == settings::STYLE_CLOSED ? "closed" : "mechanical");
-    const settings::Transitions& t = settings::transitions();
-    Serial.printf(" | kind %s", settings::kind() == settings::KIND_CHOREOGRAPHIES ? "choreographies" : "transitions");
-    Serial.print(" | transitions");
-    for (uint8_t i = 0; i < transitions::COUNT; i++) {
-        if (t.ticked >> i & 1) Serial.printf(" %s", transitions::name(transitions::Transition(i)));
+    const movements::Settings& m = settings::movements();
+    Serial.printf(" | level %s | mix", movements::name(m.level));
+    for (movements::Number n = 0; n < movements::COUNT; n++) {
+        if (m.mix >> n & 1) Serial.printf(" %s", movements::name(n));
     }
-    Serial.printf(" | change %u %u %u %s %u", t.durationS, t.feel.speedUp, t.feel.brake, transitions::name(t.feel.ending), t.feel.sizeDeg);
-    const settings::Choreographies& c = settings::choreographies();
-    Serial.print(" | choreographies");
-    for (uint8_t i = 0; i < choreographies::COUNT; i++) {
-        if (c.ticked >> i & 1) Serial.printf(" %s", choreographies::name(choreographies::Choreography(i)));
-    }
-    for (uint8_t i = 0; i < choreographies::COUNT; i++) {
-        const settings::Dance& d = c.dances[i];
-        Serial.printf(" | dance %s %u %u %u %u %s %u", choreographies::name(choreographies::Choreography(i)), d.durationS, d.holdS,
-                      d.feel.speedUp, d.feel.brake, transitions::name(d.feel.ending), d.feel.sizeDeg);
+    Serial.printf(" | pace %u | character %s", m.pace, movements::name(m.character));
+    for (movements::Number n = 0; n < movements::COUNT; n++) {
+        const movements::Movement& one = m.each[n];
+        Serial.printf(" | movement %s %u %u %u %u %s %u", movements::name(n), one.durationS, one.holdS,
+                      one.feel.speedUp, one.feel.brake, transitions::name(one.feel.ending), one.feel.sizeDeg);
     }
     char hands[7], back[7];
     color::toHex(settings::look().handColor, hands);
@@ -503,6 +484,7 @@ void cmdInfo() {
         color::toHex(settings::look().backColor2, back);
         Serial.printf(" %s %s", hands, back);
     }
+    Serial.printf(" | travels %u", settings::look().travels);
     const settings::Night& n = settings::night();
     Serial.printf(" | night %02u:%02u %02u:%02u %u %u | night %s", n.fromHour, n.fromMinute, n.toHour, n.toMinute,
                   n.brightnessPct, n.calm, n.on ? "on" : "off");
@@ -527,11 +509,11 @@ void runLine(char* text) {
     else if (strcmp(cmd, "time") == 0)       cmdTime();
     else if (strcmp(cmd, "view") == 0)       cmdView();
     else if (strcmp(cmd, "style") == 0)      cmdStyle();
-    else if (strcmp(cmd, "transitions") == 0) cmdTransitions();
-    else if (strcmp(cmd, "change") == 0)     cmdChange();
-    else if (strcmp(cmd, "choreographies") == 0) cmdChoreographies();
-    else if (strcmp(cmd, "dance") == 0)      cmdDance();
-    else if (strcmp(cmd, "kind") == 0)       cmdKind();
+    else if (strcmp(cmd, "level") == 0)      cmdLevel();
+    else if (strcmp(cmd, "mix") == 0)        cmdMix();
+    else if (strcmp(cmd, "pace") == 0)       cmdPace();
+    else if (strcmp(cmd, "movement") == 0)   cmdMovement();
+    else if (strcmp(cmd, "travels") == 0)    cmdTravels();
     else if (strcmp(cmd, "play") == 0)       cmdPlay();
     else if (strcmp(cmd, "look") == 0)       cmdLook();
     else if (strcmp(cmd, "gradient") == 0)   cmdGradient();
