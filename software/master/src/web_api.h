@@ -5,7 +5,8 @@
 // view (web_ui). Core 0 only. Calls the same functions as usb_cmd.
 //
 //   GET  /api/settings     everything below as JSON
-//   POST /api/transitions  ticked (names, separated by spaces), duration, speedup, brake, ending
+//   POST /api/transitions  ticked (names, separated by spaces), duration, speedup, brake,
+//                          ending, size
 //   POST /api/play         name -> clock_engine::play()
 //   POST /api/look         hands, back (colors), length, width
 //   POST /api/style        style: mechanical or closed
@@ -14,6 +15,7 @@
 //   POST /api/view         x, y                 development: settings::setView()
 //   POST /api/test         do: time, wave (speed), move (deg1, deg2), diag (on; x and y,
 //                          or all dials without them)
+// In transitions, look and display every value may be left out: it stays as it is.
 // Answers: 200 "ok", or 400 with the reason. Nothing is changed then.
 
 namespace web_api {

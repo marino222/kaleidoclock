@@ -9,8 +9,8 @@
 //
 // One open connection per page (GET /api/live, server-sent events). Two kinds
 // of messages:
-//   look   JSON: grid size, colors and sizes of the hands. First, and again
-//          after a change
+//   look   JSON: grid size, colors and sizes of the hands, and
+//          settings::revision(). First, and again after every change of a setting
 //   hands  the angles and levels of all dials, and which dials show a widget
 //
 // Sending never waits. If a page is too slow, it misses an update and gets the

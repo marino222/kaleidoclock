@@ -76,6 +76,7 @@ DigitStyle  style;
 Transitions change;   // transitions()
 Look        hands;    // look()
 mailbox::GridPos shift{};   // setView(). Not in Values: never stored
+uint16_t    changes = 0;   // revision()
 
 // True if every value is in its range. Used for loaded values, which may come
 // from an older firmware.
@@ -87,7 +88,8 @@ bool valid(const Values& v) {
 
 bool valid(const Transitions& t) {
     return t.ticked != 0 && t.ticked < (1 << transitions::COUNT) && t.durationS >= MIN_DURATION_S && t.durationS <= MAX_DURATION_S &&
-           t.feel.speedUp <= 100 && t.feel.brake <= 100 && t.feel.ending <= mailbox::ENDING_BOUNCE;
+           t.feel.speedUp + t.feel.brake <= 100 && t.feel.ending <= mailbox::ENDING_BOUNCE &&
+           t.feel.sizeDeg >= MIN_SIZE_DEG && t.feel.sizeDeg <= MAX_SIZE_DEG;
 }
 
 bool valid(const Look& l) {
@@ -110,6 +112,7 @@ Result storeIfNew(const char* key, T& target, const T& value) {
     if (!valid(value)) return ERR_RANGE;
     if (memcmp(&target, &value, sizeof(T)) == 0) return OK;   // no padding: only bytes
     target = value;
+    changes++;
     nvs.putBytes(key, &target, sizeof(T));
     return OK;
 }
@@ -132,6 +135,7 @@ void writeMailbox() {
 Result apply(const Values& v) {
     if (memcmp(&v, &current, sizeof(Values)) == 0) return OK;
     current = v;
+    changes++;
     nvs.putBytes(NVS_KEY, &current, sizeof(current));
     writeMailbox();
     return OK;
@@ -174,6 +178,7 @@ Result setDigitStyle(DigitStyle newStyle) {
     if (newStyle > STYLE_CLOSED) return ERR_RANGE;
     if (newStyle == style) return OK;
     style = newStyle;
+    changes++;
     nvs.putUChar(NVS_KEY_STYLE, style);
     return OK;
 }
@@ -189,6 +194,7 @@ const Look& look()                 { return hands; }
 Result setView(mailbox::GridPos topLeft) {
     if (!onGrid(topLeft)) return ERR_RANGE;
     shift = topLeft;
+    changes++;
     writeMailbox();
     return OK;
 }
@@ -220,6 +226,7 @@ Result setTimeZone(const char* posixTz) {
     if (!validZone(posixTz)) return ERR_RANGE;
     if (strcmp(posixTz, zone) == 0) return OK;   // unchanged: no flash write
     strlcpy(zone, posixTz, sizeof(zone));
+    changes++;
     nvs.putString(NVS_KEY_ZONE, zone);
     return OK;
 }
@@ -231,6 +238,8 @@ const char* timeZone() {
 const Values& get() {
     return current;
 }
+
+uint16_t revision() { return changes; }
 
 bool onGrid(mailbox::GridPos pos) {
     uint8_t w, h;

@@ -86,7 +86,7 @@ enum SegmentKind : uint8_t {
     SEGMENT_TO_ANGLE = 1,   // value = target angle. durationMs = the way there. Stays at the target
     SEGMENT_AT_SPEED = 2,   // value = speed in degrees per second, + = clockwise. durationMs = the ramp
                             // from the current speed. Keeps turning until the next segment starts
-    SEGMENT_LINE_UP  = 3    // like TO_ANGLE, but on the way all hands form one turning line (Motion::lineDeg)
+    SEGMENT_LINE_UP  = 3    // like TO_ANGLE, but on the way the dial's hands join a turning line (Motion::lineDeg)
 };
 
 // Maps progress 0..1 to position. May go past 1 and come back (bounce).
@@ -95,22 +95,22 @@ enum Curve : uint8_t {
     CURVE_LINEAR      = 0,
     CURVE_EASE_IN_OUT = 1,
     CURVE_BOUNCE      = 2,
-    CURVE_FEEL        = 3    // adjustable: Motion::feel
+    CURVE_FEEL        = 3    // adjustable: Motion::feel. For TO_ANGLE, and always for LINE_UP
 };
 
 // How a movement with CURVE_FEEL ends.
 enum Ending : uint8_t {
     ENDING_SMOOTH = 0,       // stands still at the target
-    ENDING_SWING  = 1,       // turns a bit too far and comes back
-    ENDING_BOUNCE = 2        // hits the target like a stop and bounces off twice. Does not brake before
+    ENDING_SWING  = 1,       // turns a bit too far and swings until it stands
+    ENDING_BOUNCE = 2        // hits the target like a stop and bounces off. Does not brake before
 };
 
-// The user's feel for the minute change. 0 = at once, 100 = as soft as possible.
-// Both 0: constant speed. Both 100: half the time speeding up, half braking.
+// The user's feel for the minute change. In between, the speed is constant.
 struct Feel {
-    uint8_t speedUp;         // 0..100
-    uint8_t brake;           // 0..100
+    uint8_t speedUp;         // % of the time spent speeding up
+    uint8_t brake;           // % of the time spent braking. speedUp + brake <= 100
     Ending  ending;
+    uint8_t sizeDeg;         // how far a hand swings past or bounces off, in degrees
 };
 
 // SEGMENT_TO_ANGLE. In SEGMENT_LINE_UP the line turns that way.
@@ -165,7 +165,10 @@ struct Motion {
     HandMotion hands[MAX_GRID][HANDS];
     Fade       fades[MAX_GRID];
     Feel       feel;       // for CURVE_FEEL
-    float      lineDeg[HANDS];   // for SEGMENT_LINE_UP: where each hand's line starts and ends, in degrees
+    // For SEGMENT_LINE_UP: where each hand's line starts and ends, in degrees,
+    // and how much further that is on each dial.
+    float      lineDeg[HANDS];
+    int16_t    lineShift[MAX_GRID];
 };
 
 // --- CORE 1'S COPY ---

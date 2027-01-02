@@ -19,10 +19,18 @@ float waveOrder(Transition t, mailbox::GridPos pos, uint8_t width, uint8_t heigh
     return farthest > 0 ? hypotf(pos.x - cx, pos.y - cy) / farthest : 0;
 }
 
-constexpr const char* NAMES[COUNT] = {"direct", "turn", "oppose", "line", "right", "centre"};
+// WAVE_FIELD: against the direction of the turn, so the wave runs to the right
+// and slightly down. One wave is as long as 8 columns.
+constexpr int16_t SHIFT_X = -45, SHIFT_Y = -20;
+
+constexpr const char* NAMES[COUNT] = {"direct", "turn", "oppose", "line", "right", "centre", "wave"};
 constexpr const char* ENDINGS[]    = {"smooth", "swing", "bounce"};
 
 }  // namespace
+
+int16_t lineShift(Transition t, mailbox::GridPos pos) {
+    return t == WAVE_FIELD ? (pos.x * SHIFT_X + pos.y * SHIFT_Y) % 360 : 0;
+}
 
 Plan plan(Transition t, mailbox::GridPos pos, uint8_t width, uint8_t height,
           const float target[mailbox::HANDS], uint8_t level12, uint8_t level3,
@@ -38,13 +46,13 @@ Plan plan(Transition t, mailbox::GridPos pos, uint8_t width, uint8_t height,
     Plan p{};
     for (uint8_t k = 0; k < mailbox::HANDS; k++) {
         mailbox::Segment& s = p.segments[k];
-        s.kind       = t == LINE_UP ? mailbox::SEGMENT_LINE_UP : mailbox::SEGMENT_TO_ANGLE;
+        s.kind       = t == LINE_UP || t == WAVE_FIELD ? mailbox::SEGMENT_LINE_UP : mailbox::SEGMENT_TO_ANGLE;
         s.curve      = mailbox::CURVE_FEEL;
         s.value      = target[k];
         s.startMs    = startMs;
         s.durationMs = durationMs;
         if (t == DIRECT) continue;                        // DIRECTION_SHORTEST, no extra turn
-        s.extraTurns = 1;
+        s.extraTurns = t == WAVE_FIELD ? 2 : 1;
         s.direction  = (t == OPPOSING && k == 1) ? mailbox::DIRECTION_CCW : mailbox::DIRECTION_CW;
     }
 

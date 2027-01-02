@@ -71,11 +71,11 @@ void getSettings() {
 
     static char json[900];   // the rows of 72 single dials: 144 characters
     snprintf(json, sizeof(json),
-             "{\"ticked\":\"%s\",\"duration\":%u,\"speedup\":%u,\"brake\":%u,\"ending\":\"%s\","
+             "{\"revision\":%u,\"ticked\":\"%s\",\"duration\":%u,\"speedup\":%u,\"brake\":%u,\"ending\":\"%s\",\"size\":%u,"
              "\"hands\":\"#%s\",\"back\":\"#%s\",\"length\":%u,\"width\":%u,\"style\":\"%s\","
              "\"brightness\":%u,\"rotation\":%u,"
              "\"rows\":\"%s\",\"vertical\":%u,\"row0last\":%u,\"pos0last\":%u,\"viewx\":%u,\"viewy\":%u}",
-             ticked.c_str(), t.durationS, t.feel.speedUp, t.feel.brake, transitions::name(t.feel.ending),
+             settings::revision(), ticked.c_str(), t.durationS, t.feel.speedUp, t.feel.brake, transitions::name(t.feel.ending), t.feel.sizeDeg,
              hands, back, l.lengthPct, l.width,
              settings::digitStyle() == settings::STYLE_CLOSED ? "closed" : "mechanical",
              v.brightnessPct, v.rotation,
@@ -97,16 +97,25 @@ bool words(const char* name, Fn take) {
     return true;
 }
 
+// The page sends only what the user changed. What is missing stays as it is, so
+// a page that shows old values cannot bring them back.
+bool numberIfSent(const char* name, uint8_t* out) { return !web->hasArg(name) || number(name, out); }
+
 void postTransitions() {
-    settings::Transitions t{};
-    const bool ok = words("ticked", [&](const char* word) {
-        transitions::Transition one;
-        if (!transitions::fromName(word, &one)) return false;
-        t.ticked |= 1 << one;
-        return true;
-    });
-    if (!ok || !number("duration", &t.durationS) || !number("speedup", &t.feel.speedUp) ||
-        !number("brake", &t.feel.brake) || !transitions::fromName(text("ending").c_str(), &t.feel.ending)) {
+    settings::Transitions t = settings::transitions();
+    bool ok = true;
+    if (web->hasArg("ticked")) {
+        t.ticked = 0;
+        ok = words("ticked", [&](const char* word) {
+            transitions::Transition one;
+            if (!transitions::fromName(word, &one)) return false;
+            t.ticked |= 1 << one;
+            return true;
+        });
+    }
+    if (!ok || !numberIfSent("duration", &t.durationS) || !numberIfSent("speedup", &t.feel.speedUp) ||
+        !numberIfSent("brake", &t.feel.brake) || !numberIfSent("size", &t.feel.sizeDeg) ||
+        (web->hasArg("ending") && !transitions::fromName(text("ending").c_str(), &t.feel.ending))) {
         return answer(false);
     }
     answer(settings::setTransitions(t));
@@ -119,9 +128,10 @@ void postPlay() {
 }
 
 void postLook() {
-    settings::Look l{};
-    if (!color::parse(text("hands").c_str(), &l.handColor) || !color::parse(text("back").c_str(), &l.backColor) ||
-        !number("length", &l.lengthPct) || !number("width", &l.width)) {
+    settings::Look l = settings::look();
+    if ((web->hasArg("hands") && !color::parse(text("hands").c_str(), &l.handColor)) ||
+        (web->hasArg("back") && !color::parse(text("back").c_str(), &l.backColor)) ||
+        !numberIfSent("length", &l.lengthPct) || !numberIfSent("width", &l.width)) {
         return answer(false);
     }
     answer(settings::setLook(l));
@@ -135,8 +145,8 @@ void postStyle() {
 }
 
 void postDisplay() {
-    uint8_t brightness, rotation;
-    if (!number("brightness", &brightness) || !number("rotation", &rotation) || brightness > 100 || rotation > 3) {
+    uint8_t brightness = settings::get().brightnessPct, rotation = settings::get().rotation;
+    if (!numberIfSent("brightness", &brightness) || !numberIfSent("rotation", &rotation) || brightness > 100 || rotation > 3) {
         return answer(false);
     }
     settings::setBrightness(brightness);

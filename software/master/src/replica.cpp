@@ -33,6 +33,7 @@ struct Viewer {
 
 // What the look message is made of.
 struct Look {
+    uint16_t                revision;
     uint8_t                 width, height;
     protocol::ClockInitData hands;
 };
@@ -95,9 +96,9 @@ size_t writeLook() {
     color::toHex(h.hand1Color, color1);
     color::toHex(h.hand2Color, color2);
     return snprintf(message, sizeof(message),
-                    "event: look\ndata: {\"width\":%u,\"height\":%u,\"back\":\"#%s\","
+                    "event: look\ndata: {\"revision\":%u,\"width\":%u,\"height\":%u,\"back\":\"#%s\","
                     "\"colors\":[\"#%s\",\"#%s\"],\"lengths\":[%u,%u],\"widths\":[%u,%u]}\n\n",
-                    look.width, look.height, back, color1, color2,
+                    look.revision, look.width, look.height, back, color1, color2,
                     h.hand1LengthPct, h.hand2LengthPct, h.hand1Thickness, h.hand2Thickness);
 }
 
@@ -136,7 +137,7 @@ size_t writeHands() {
 // Reads the current look. After a change every page needs it again.
 void readLook() {
     const mailbox::Settings s = settings::toMailbox(settings::get());
-    const Look now = {s.gridWidth, s.gridHeight, clock_engine::look()};
+    const Look now = {settings::revision(), s.gridWidth, s.gridHeight, clock_engine::look()};
     if (memcmp(&now, &look, sizeof(Look)) == 0) return;   // no padding: only bytes
     look = now;
     for (Viewer& v : viewers) v.hasLook = false;

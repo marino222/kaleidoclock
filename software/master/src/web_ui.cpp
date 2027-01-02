@@ -3,8 +3,8 @@
 #include <Arduino.h>
 #include <DNSServer.h>
 #include <ESPmDNS.h>
-#include <WebServer.h>
 #include <WiFi.h>
+#include "http_server.h"
 #include "master_update.h"
 #include "replica.h"
 #include "settings.h"
@@ -12,11 +12,10 @@
 #include "web_api.h"
 #include "wifi_link.h"
 
-// The files in web/, compressed and built into the firmware (tools/gzip_web.py).
-extern const char INDEX_HTML[]     asm("_binary__pio_web_index_html_gz_start");
-extern const char INDEX_HTML_END[] asm("_binary__pio_web_index_html_gz_end");
-extern const char ZONES_JS[]       asm("_binary__pio_web_zones_js_gz_start");
-extern const char ZONES_JS_END[]   asm("_binary__pio_web_zones_js_gz_end");
+// The page, built from web/ by tools/gzip_web.py, and its version.
+extern const char PAGE[]     asm("_binary__pio_web_index_html_gz_start");
+extern const char PAGE_END[] asm("_binary__pio_web_index_html_gz_end");
+extern const char VERSION[]  asm("_binary__pio_web_version_txt_start");   // ends with 0
 
 namespace web_ui {
 
@@ -32,7 +31,7 @@ constexpr uint32_t ACTION_DELAY_MS = 300;
 
 enum Action : uint8_t { ACTION_NONE, ACTION_JOIN, ACTION_FORGET, ACTION_REBOOT };
 
-WebServer server(80);
+http_server::Server server(80);
 DNSServer dns;
 bool      dnsRuns  = false;
 Action    action   = ACTION_NONE;
@@ -60,14 +59,17 @@ void sendJson(const String& json) {
 
 // --- GET ---
 
-void sendFile(const char* type, const char* start, const char* end) {
-    server.sendHeader("Cache-Control", "no-store");   // a new firmware may have a new page
+// The browser keeps the page and shows it without asking. So it is there at
+// once, however bad the reception. /api/state tells it the version of the
+// firmware's page: if that is another one, it loads itself again.
+void getPage() {
+    const String tag = String('"') + VERSION + '"';
+    server.sendHeader("Cache-Control", "max-age=31536000");
+    server.sendHeader("ETag", tag);
+    if (server.header("If-None-Match") == tag) { server.send(304); return; }
     server.sendHeader("Content-Encoding", "gzip");
-    server.send_P(200, type, start, end - start);
+    server.send_P(200, "text/html; charset=utf-8", PAGE, PAGE_END - PAGE);
 }
-
-void getPage()  { sendFile("text/html; charset=utf-8", INDEX_HTML, INDEX_HTML_END); }
-void getZones() { sendFile("text/javascript; charset=utf-8", ZONES_JS, ZONES_JS_END); }
 
 const char* stateName() {
     switch (wifi_link::state()) {
@@ -78,7 +80,9 @@ const char* stateName() {
 }
 
 void getState() {
-    String json = "{\"wifi\":\"";
+    String json = "{\"page\":\"";
+    json += VERSION;
+    json += "\",\"wifi\":\"";
     json += stateName();
     json += "\",\"ap\":";
     json += wifi_link::apOpen() ? "true" : "false";
@@ -219,7 +223,6 @@ void switchDns() {
 
 void begin() {
     server.on("/", HTTP_GET, getPage);
-    server.on("/zones.js", HTTP_GET, getZones);
     server.on("/api/state", HTTP_GET, getState);
     server.on("/api/scan", HTTP_GET, getScan);
     server.on("/api/live", HTTP_GET, getLive);
@@ -229,8 +232,8 @@ void begin() {
     server.on("/api/update", HTTP_POST, postUpdate, receiveUpdate);
     web_api::begin(server);
     server.onNotFound(other);
-    const char* headers[] = {web_api::OWN_HEADER, PASSWORD_HEADER};
-    server.collectHeaders(headers, 2);
+    const char* headers[] = {web_api::OWN_HEADER, PASSWORD_HEADER, "If-None-Match"};
+    server.collectHeaders(headers, 3);
     server.enableDelay(false);   // the control task has its own pause
     server.begin();
     if (MDNS.begin(HOST_NAME)) MDNS.addService("http", "tcp", 80);

@@ -157,7 +157,8 @@ void buildTime(uint8_t hour, uint8_t minute, transitions::Transition t, uint32_t
         const transitions::Plan plan = transitions::plan(t, {x, y}, gridWidth, gridHeight, deg,
                                                          closed && dial.unused ? 0 : 255, third ? 255 : 0,
                                                          start, ms);
-        motion.fades[y * gridWidth + x] = plan.fade;
+        motion.fades[y * gridWidth + x]     = plan.fade;
+        motion.lineShift[y * gridWidth + x] = transitions::lineShift(t, {x, y});
         for (uint8_t k = 0; k < mailbox::HANDS; k++) {
             Segment* s = hands[k].segments;
             uint8_t  n = 0;

@@ -39,6 +39,7 @@ void show(uint8_t hour, uint8_t minute, transitions::Transition t, uint32_t star
             const auto p = transitions::plan(t, {x, y}, W, H, deg, d.unused ? 0 : 255, d.hasThird ? 255 : 0, startMs, ms);
             for (uint8_t k = 0; k < 3; k++) motion.hands[y * W + x][k].segments[0] = p.segments[k];
             motion.fades[y * W + x] = p.fade;
+            motion.lineShift[y * W + x] = transitions::lineShift(t, {x, y});
         }
     }
     clock_animator::setMotion(motion, int64_t(startMs) * 1000);
@@ -54,9 +55,9 @@ void begin(transitions::Transition t, mailbox::Feel feel) {
     show(12, 40, t, START, MS, feel);
 }
 
-const mailbox::Feel FEELS[] = {{50, 50, mailbox::ENDING_SMOOTH}, {0, 0, mailbox::ENDING_SMOOTH},
-                               {100, 100, mailbox::ENDING_SMOOTH}, {100, 0, mailbox::ENDING_SMOOTH},
-                               {50, 50, mailbox::ENDING_SWING}, {50, 50, mailbox::ENDING_BOUNCE}};
+const mailbox::Feel FEELS[] = {{40, 40, mailbox::ENDING_SMOOTH, 10}, {0, 0, mailbox::ENDING_SMOOTH, 10},
+                               {50, 50, mailbox::ENDING_SMOOTH, 10}, {100, 0, mailbox::ENDING_SMOOTH, 10},
+                               {40, 40, mailbox::ENDING_SWING, 20}, {40, 40, mailbox::ENDING_BOUNCE, 20}};
 
 // Every transition with every feel: all dials show the new time at the end, and
 // no hand ever jumps.
@@ -152,29 +153,56 @@ void test_black_dials() {
     TEST_ASSERT_EQUAL(0, shown.nodes[black].level12);
 }
 
-// One hand by 100 degrees: the three endings.
+// The endings, in every transition: each hand goes past its target, or back from
+// it, by the chosen size, and never further. Only in the last second.
 void test_endings() {
-    const mailbox::Ending endings[] = {mailbox::ENDING_SMOOTH, mailbox::ENDING_SWING, mailbox::ENDING_BOUNCE};
-    for (mailbox::Ending e : endings) {
+    for (uint8_t t = transitions::FULL_TURN; t < transitions::COUNT; t++) {
+        for (mailbox::Ending e : {mailbox::ENDING_SWING, mailbox::ENDING_BOUNCE}) {
+            begin(transitions::Transition(t), {40, 40, e, 10});
+            // In the waves the other dials end earlier: look at the last column only.
+            for (uint8_t i : {uint8_t(W - 1), uint8_t(W * H - 1)}) {
+                const float target = digits::at(12, 40, i % W, i / W).deg1 * 10.0f;
+                float farthest = 0;
+                clock_animator::begin();
+                begin(transitions::Transition(t), {40, 40, e, 10});
+                for (uint32_t ms = END - 890; ms < END; ms += 5) {
+                    at(ms);
+                    if (e == mailbox::ENDING_BOUNCE && ms < END - 780) continue;   // not there yet
+                    farthest = fmaxf(farthest, apart(shown.nodes[i].angle1DeciDeg, target));
+                }
+                TEST_ASSERT_FLOAT_WITHIN(0.6f, 10, farthest);
+                at(END);
+                TEST_ASSERT_LESS_THAN_FLOAT(0.2f, apart(shown.nodes[i].angle1DeciDeg, target));
+            }
+        }
+    }
+}
+
+// A hand that hardly moves swings little, one that stands still not at all.
+void test_small_ways() {
+    for (float way : {0.0f, 20.0f}) {
         clock_animator::begin();
         at(0);
         memset(&motion, 0, sizeof(motion));
-        motion.feel = {50, 50, e};
-        motion.hands[0][0].segments[0] = {mailbox::SEGMENT_TO_ANGLE, mailbox::CURVE_FEEL, mailbox::DIRECTION_SHORTEST, 0, 100, 0, 1000};
+        motion.feel = {40, 40, mailbox::ENDING_SWING, 20};
+        motion.hands[0][0].segments[0] = {mailbox::SEGMENT_TO_ANGLE, mailbox::CURVE_FEEL, mailbox::DIRECTION_SHORTEST, 0, way, 0, MS};
         clock_animator::setMotion(motion, 0);
         uint16_t farthest = 0;
-        uint8_t  turns    = 0;               // how often the hand changes its direction
-        int      way = 1, last = 0;
-        for (uint32_t ms = 1; ms <= 1000; ms++) {
+        for (uint32_t ms = 1; ms <= MS; ms += 5) {
             at(ms);
-            const int now = shown.nodes[0].angle1DeciDeg;
-            if (now > farthest) farthest = now;
-            if ((now - last) * way < 0) { way = -way; turns++; }
-            last = now;
+            if (shown.nodes[0].angle1DeciDeg < 1800) farthest = fmaxf(farthest, shown.nodes[0].angle1DeciDeg);
         }
-        TEST_ASSERT_EQUAL(1000, last);
-        TEST_ASSERT_EQUAL(e == mailbox::ENDING_SWING ? 1050 : 1000, farthest);
-        TEST_ASSERT_EQUAL(e == mailbox::ENDING_SMOOTH ? 0 : e == mailbox::ENDING_SWING ? 1 : 4, turns);
+        TEST_ASSERT_FLOAT_WITHIN(1, way * 12.5f, farthest);   // tenths of a degree, a quarter more than the way
+    }
+}
+
+// In the middle each dial is one straight line, and neighbours differ by the same angle.
+void test_wave_field() {
+    begin(transitions::WAVE_FIELD, FEELS[0]);
+    at(START + MS / 2);
+    for (uint8_t i = 0; i < W * H; i++) {
+        TEST_ASSERT_GREATER_THAN_FLOAT(179.8f, apart(shown.nodes[i].angle1DeciDeg, shown.nodes[i].angle2DeciDeg));
+        if (i % W > 0) TEST_ASSERT_FLOAT_WITHIN(0.2f, 45, apart(shown.nodes[i].angle1DeciDeg, shown.nodes[i - 1].angle1DeciDeg));
     }
 }
 
@@ -183,12 +211,12 @@ void test_pick() {
     Transition last = DIRECT;
     uint8_t seen = 0;
     for (uint32_t r = 0; r < 1000; r++) {
-        const Transition t = pick(0x3F, last, r * 2654435761u >> 7);
+        const Transition t = pick(0x7F, last, r * 2654435761u >> 7);
         TEST_ASSERT_NOT_EQUAL(last, t);
         seen |= 1 << t;
         last = t;
     }
-    TEST_ASSERT_EQUAL(0x3F, seen);
+    TEST_ASSERT_EQUAL(0x7F, seen);
     TEST_ASSERT_EQUAL(LINE_UP, pick(1 << LINE_UP, LINE_UP, 7));    // the only one: always
     TEST_ASSERT_EQUAL(DIRECT, pick(0, LINE_UP, 7));
 }
@@ -221,6 +249,8 @@ int main() {
     RUN_TEST(test_waves);
     RUN_TEST(test_black_dials);
     RUN_TEST(test_endings);
+    RUN_TEST(test_small_ways);
+    RUN_TEST(test_wave_field);
     RUN_TEST(test_pick);
     RUN_TEST(test_colors);
     return UNITY_END();

@@ -217,11 +217,12 @@ void cmdTransitions() {
     reply(settings::setTransitions(t));
 }
 
-// change <seconds> <speed up> <brake> <ending>
+// change <seconds> <speed up %> <brake %> <ending> <size in degrees>
 void cmdChange() {
     settings::Transitions t = settings::transitions();
     if (!parseByte(next(), &t.durationS) || !parseByte(next(), &t.feel.speedUp) ||
-        !parseByte(next(), &t.feel.brake) || !transitions::fromName(next(), &t.feel.ending)) {
+        !parseByte(next(), &t.feel.brake) || !transitions::fromName(next(), &t.feel.ending) ||
+        !parseByte(next(), &t.feel.sizeDeg)) {
         Serial.println("error syntax");
         return;
     }
@@ -399,7 +400,7 @@ void cmdInfo() {
     for (uint8_t i = 0; i < transitions::COUNT; i++) {
         if (t.ticked >> i & 1) Serial.printf(" %s", transitions::name(transitions::Transition(i)));
     }
-    Serial.printf(" | change %u %u %u %s", t.durationS, t.feel.speedUp, t.feel.brake, transitions::name(t.feel.ending));
+    Serial.printf(" | change %u %u %u %s %u", t.durationS, t.feel.speedUp, t.feel.brake, transitions::name(t.feel.ending), t.feel.sizeDeg);
     char hands[7], back[7];
     color::toHex(settings::look().handColor, hands);
     color::toHex(settings::look().backColor, back);

@@ -84,8 +84,9 @@ struct Transitions {
     mailbox::Feel feel;
 };
 constexpr uint8_t     MIN_DURATION_S = 3, MAX_DURATION_S = 20;
+constexpr uint8_t     MIN_SIZE_DEG = 3, MAX_SIZE_DEG = 20;   // Feel::sizeDeg
 constexpr Transitions DEFAULT_TRANSITIONS = {(1 << transitions::COUNT) - 1, 8,
-                                             {50, 50, mailbox::ENDING_SMOOTH}};
+                                             {40, 40, mailbox::ENDING_SMOOTH, 10}};
 Result             setTransitions(const Transitions& transitions);
 const Transitions& transitions();
 
@@ -100,6 +101,10 @@ struct Look {
 constexpr Look DEFAULT_LOOK = {0xFFFF, 0x0000, 90, 10};
 Result      setLook(const Look& look);
 const Look& look();
+
+// Counts up with every change of a setting, whoever made it. So an open page
+// notices that another one changed something.
+uint16_t revision();
 
 // True if `pos` lies on the current grid. For the commands that name a node.
 bool onGrid(mailbox::GridPos pos);
