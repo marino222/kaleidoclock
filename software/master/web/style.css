@@ -1,7 +1,7 @@
 :root { --page: #f4f4f2; --panel: #ffffff; --ink: #17181a; --muted: #63676c; --line: #dcdcd8; --fill: #ececea;
-        --bad: #b3261e; --case: #1b1c1e; --rim: #2c2e31; --floor: rgb(0 0 0 / .22); color-scheme: light; }
+        --bad: #b3261e; --floor: rgb(0 0 0 / .26); color-scheme: light; }
 :root[data-theme=dark] { --page: #0c0d0e; --panel: #161719; --ink: #f1f1ef; --muted: #9a9ea4; --line: #2a2c2f; --fill: #222427;
-        --bad: #ff9a8a; --case: #1a1b1d; --rim: #34373b; --floor: rgb(0 0 0 / .6); color-scheme: dark; }
+        --bad: #ff9a8a; --floor: rgb(0 0 0 / .7); color-scheme: dark; }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
 html, body { height: 100%; }
@@ -21,22 +21,23 @@ h1 { font-size: 1rem; font-weight: 600; letter-spacing: .01em; }
 .icon svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 header .icon { margin: -.5rem -.75rem -.5rem 0; }
 main { flex: 1; min-height: 0; display: flex; }
-#stage { flex: 1; min-width: 0; overflow: auto; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr auto auto 1fr auto;
+#stage { flex: 1; min-width: 0; overflow: hidden auto; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr auto auto 1fr auto;
          justify-content: center; padding: 0 1.25rem 1rem; margin: 0 auto;
-         --ratio: calc(var(--w, 8) / var(--h, 3)); --wide: calc((var(--high, 100dvh - 23rem)) * var(--ratio)); max-width: min(62rem, max(var(--wide) + 2.5rem, 38rem)); }
+         --wide: calc((var(--high, 100dvh - 23rem - var(--hint, 0px))) * var(--ratio)); max-width: min(62rem, max(var(--wide) + 2.5rem, 38rem)); }
 
-/* The clock: black front, dials, its shadow on the wall */
+/* The clock: views.js draws the case, its shadow on the wall is here. It also
+   sets --ratio, --rx and --ry. */
 #clock { grid-column: 1 / -1; grid-row: 2 / 4; justify-self: center; display: block; cursor: pointer;
-         width: min(100%, var(--wide)); padding: 2.2%; border: 1px solid var(--rim);
-         border-radius: clamp(.8rem, 3.5vw, 1.8rem); background: var(--case);
-         box-shadow: 0 1.6rem 2.6rem -1.2rem var(--floor), 0 .2rem .5rem var(--floor); view-transition-name: clock; }
-#clock:focus-visible { outline-offset: 6px; border-radius: clamp(.8rem, 3.5vw, 1.8rem); }
-#live { display: block; width: 100%; aspect-ratio: var(--ratio); transition: opacity .3s; }
-#live.old { opacity: .35;      /* no live view yet: empty dials */
-  background: radial-gradient(circle closest-side, #000 95%, transparent 97%) 0 0 / calc(100% / var(--w, 8)) calc(100% / var(--h, 3)); }
+         width: min(100%, var(--wide)); padding: 0; border: 0; background: none;
+         border-radius: var(--rx) / var(--ry); view-transition-name: clock; }
+#stage:has(#sizeHint:not([hidden])) { --hint: 2.5rem; }
+#clock:focus-visible { outline-offset: 6px; border-radius: var(--rx) / var(--ry); }
+#live { display: block; width: 100%; aspect-ratio: var(--ratio); border-radius: var(--rx) / var(--ry); transition: opacity .3s;
+        box-shadow: .4rem 1.4rem 2.4rem -1.1rem var(--floor), .1rem .2rem .5rem var(--floor); }
+#clock.old #live { opacity: .55; }      /* no live view (yet) */
 
 /* The options. A thin line leads from each one to the clock */
-.option { position: relative; align-self: end; min-width: 0; margin-left: 9%; padding: .5rem 0 3rem .9rem; }
+.option { position: relative; grid-area: 1 / 1; align-self: end; min-width: 0; margin-left: 9%; padding: .5rem 0 3rem .9rem; }
 .option b { display: block; font-weight: 600; font-size: 1.1rem; }
 .option b::after { content: "›"; margin-left: .4rem; color: var(--muted); font-weight: 400; }
 .option span { display: block; color: var(--muted); font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -46,16 +47,18 @@ main { flex: 1; min-height: 0; display: flex; }
 .low { grid-row: 4; align-self: start; padding: 3.4rem 0 .5rem .9rem; }
 .low::before { top: 0; bottom: .9rem; }
 .low::after { bottom: auto; top: -2px; }
-.right { text-align: right; justify-self: end; margin: 0 9% 0 0; max-width: 91%; padding-left: 0; padding-right: .9rem; }
+.right { grid-column: 2; text-align: right; justify-self: end; margin: 0 9% 0 0; max-width: 91%; padding-left: 0; padding-right: .9rem; }
 .right::before { left: auto; right: 0; }
 .right::after { left: auto; right: -2px; }
-.foot { grid-column: 1 / -1; grid-row: 5; display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+.foot { grid-column: 1 / -1; grid-row: 5; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 1rem; }
+.foot p { width: 100%; text-align: center; }
 .foot a { padding: .6rem 0; }
 .foot a:hover { color: var(--ink); }
 #liveNote { grid-column: 1 / -1; grid-row: 1; align-self: start; text-align: center; }
 
 /* The open panel. Phone: below the clock */
-#panel { display: none; background: var(--panel); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; view-transition-name: panel; }
+#panel { display: none; background: var(--panel); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.moving #panel { view-transition-name: panel; }   /* only then: Chrome draws black corners behind it otherwise */
 .open #panel { display: block; }
 .open .option, .open .foot { display: none; }
 .open #stage { grid-template-rows: 1fr auto auto 1fr; }
@@ -68,6 +71,7 @@ section p { margin: .4rem 0; }
   .open main { flex-direction: column; }
   .open #stage { flex: none; width: 100%; padding-bottom: 1.25rem; --high: 32dvh; }
   .open #panel { flex: 1; min-height: 0; border-radius: 1.4rem 1.4rem 0 0; }
+  .open main:has(#page-arrange:not([hidden])) #stage { --high: 40dvh; }   /* room for a finger on a tall clock */
 }
 @media (min-width: 56rem) {
   header { padding: 1.25rem 2rem .5rem; }
@@ -118,8 +122,10 @@ input[type=color] { appearance: none; width: 2.75rem; height: 2.75rem; padding: 
 input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
 input[type=color]::-webkit-color-swatch { border: 0; }
 input[type=color]::-moz-color-swatch { border: 0; }
-details { margin-top: 2.2rem; border-top: 1px solid var(--line); }
-summary { display: flex; justify-content: space-between; padding: 1rem 0 .5rem; font-weight: 600; cursor: pointer; list-style: none; }
+details { border-top: 1px solid var(--line); }
+#runningBox + details { margin-top: 1.5rem; }
+details[open] { padding-bottom: 1.5rem; }
+summary { display: flex; justify-content: space-between; padding: 1rem 0; font-weight: 600; cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }
 summary::after { content: "+"; color: var(--muted); font-weight: 400; }
 [open] > summary::after { content: "–"; }
@@ -132,25 +138,24 @@ summary::after { content: "+"; color: var(--muted); font-weight: 400; }
 ::view-transition-group(*) { animation-duration: .32s; animation-timing-function: cubic-bezier(.3, 0, .1, 1); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
-/* The clock in 3D: no drawn case around it, room to turn */
-#clock.solid { padding: 0; border: 0; background: none; box-shadow: none; }
-#stage:has(.solid) { --ratio: calc((var(--w, 8) + 1) / (var(--h, 3) + 1)); }
-#clock.old.solid #live { background: none; }
-#clock.old.solid #live { opacity: .6; }
-#live { touch-action: pan-y; }
-#solid[aria-pressed=true] svg { fill: var(--fill); stroke-width: 2; }
-header h1 { flex: 1; }
-header .icon + .icon { margin-left: .5rem; }
-#stage { overflow: hidden auto; }
-
 /* Arrangement and guide */
 a.button { display: grid; place-items: center; }
 #page-display a.button { margin-top: 2rem; }
-.stepper { display: flex; align-items: center; gap: .5rem; min-height: 3.4rem; border-bottom: 1px solid var(--line); }
-.stepper span { flex: 1; }
-.stepper output { min-width: 2.2rem; text-align: center; font-size: 1.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-.stepper button { width: 2.75rem; height: 2.75rem; border: 0; border-radius: 50%; background: var(--fill); font-size: 1.3rem; cursor: pointer; }
-.stepper button:disabled { opacity: .35; cursor: default; }
+#sizeBox { display: grid; grid-template-columns: repeat(auto-fit, minmax(4.6rem, 1fr)); gap: .4rem; margin-top: .5rem; }
+#sizeBox button { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: .15rem; padding: .7rem .2rem .5rem;
+                  border: 1.5px solid transparent; border-radius: .8rem; background: var(--fill); cursor: pointer; }
+#sizeBox button[aria-checked=true] { border-color: var(--ink); }
+#sizeBox svg { margin: auto 0; fill: currentColor; }
+#sizeBox span { color: var(--muted); font-size: .75rem; white-space: nowrap; }
+
+/* Developer */
+#runningBox { margin-top: 1rem; }
+#runningBox p { font-weight: 500; }
+#runningBox .button { margin-top: .4rem; }
+.gap { margin-top: 2rem !important; }
+#part { display: grid; grid-template-columns: repeat(var(--columns, 8), minmax(0, 2.2rem)); gap: .25rem; margin-top: .8rem; }
+#part button { aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%; background: var(--fill); cursor: pointer; }
+#part button[aria-pressed=true] { background: var(--ink); }
 .say { margin: 1.2rem 0 !important; font-size: 1.1rem; font-weight: 500; }
 .steps { display: flex; gap: .4rem; margin: .2rem 0 1rem !important; }
 .steps[hidden] { display: none; }

@@ -6,9 +6,9 @@
 namespace settings {
 
 const Values DEFAULTS = {
-    2, {2, 2},                 // layout [2, 2]
-    {false, true, false},      // rows horizontal, row 0 at the bottom (the 2x2's wiring), pos 0 at the left
-    1,                         // rotation 90 degrees
+    8, {3, 3, 3, 3, 3, 3, 3, 3},
+    {true, false, false},      // the rows run down, row 0 at the left, pos 0 at the top
+    0,                         // rotation
     70,                        // brightness %
     5                          // P in seconds
 };
@@ -29,6 +29,14 @@ Result gridSize(const uint8_t* rowLengths, uint8_t rowCount, bool rowsVertical,
     *width  = rowsVertical ? rowCount : longest;
     *height = rowsVertical ? longest  : rowCount;
     return OK;
+}
+
+bool isSize(uint8_t width, uint8_t height) {
+    constexpr uint8_t SIZES[][2] = {{8, 3}, {6, 8}, {12, 6}, {6, 12}};
+    for (const auto& s : SIZES) {
+        if (width == s[0] && height == s[1]) return true;
+    }
+    return false;
 }
 
 uint8_t brightnessToDuty(uint8_t pct) {
@@ -67,6 +75,8 @@ constexpr const char* NVS_KEY       = "values";
 constexpr const char* NVS_KEY_ZONE  = "zone";
 constexpr const char* NVS_KEY_STYLE = "style";
 constexpr const char* NVS_KEY_TRANSITIONS = "transitions";
+constexpr const char* NVS_KEY_CHOREOGRAPHIES = "choreos";   // 15 characters at most
+constexpr const char* NVS_KEY_KIND  = "kind";
 constexpr const char* NVS_KEY_LOOK  = "look";
 
 Preferences nvs;
@@ -74,6 +84,8 @@ Values      current;
 char        zone[MAX_TIME_ZONE + 1];
 DigitStyle  style;
 Transitions change;   // transitions()
+Choreographies dance; // choreographies()
+Kind        what;     // kind()
 Look        hands;    // look()
 mailbox::GridPos shift{};   // setView(). Not in Values: never stored
 uint16_t    changes = 0;   // revision()
@@ -82,14 +94,23 @@ uint16_t    changes = 0;   // revision()
 // from an older firmware.
 bool valid(const Values& v) {
     uint8_t w, h;
-    return gridSize(v.rowLengths, v.rowCount, v.orientation.rowsVertical, &w, &h) == OK &&
+    return gridSize(v.rowLengths, v.rowCount, v.orientation.rowsVertical, &w, &h) == OK && isSize(w, h) &&
            v.rotation <= 3 && v.brightnessPct <= 100 && v.repeatS >= 1 && v.repeatS <= 60;
 }
 
+bool valid(const mailbox::Feel& f) {
+    return f.speedUp + f.brake <= 100 && f.ending <= mailbox::ENDING_BOUNCE &&
+           f.sizeDeg >= MIN_SIZE_DEG && f.sizeDeg <= MAX_SIZE_DEG;
+}
+
 bool valid(const Transitions& t) {
-    return t.ticked != 0 && t.ticked < (1 << transitions::COUNT) && t.durationS >= MIN_DURATION_S && t.durationS <= MAX_DURATION_S &&
-           t.feel.speedUp + t.feel.brake <= 100 && t.feel.ending <= mailbox::ENDING_BOUNCE &&
-           t.feel.sizeDeg >= MIN_SIZE_DEG && t.feel.sizeDeg <= MAX_SIZE_DEG;
+    return t.ticked != 0 && t.ticked < (1 << transitions::COUNT) && t.durationS >= MIN_DURATION_S &&
+           t.durationS <= MAX_DURATION_S && valid(t.feel);
+}
+
+bool valid(const Choreographies& c) {
+    return c.ticked != 0 && c.ticked < (1 << choreographies::COUNT) && c.durationS >= MIN_CHOREOGRAPHY_S &&
+           c.durationS <= MAX_CHOREOGRAPHY_S && c.holdS <= MAX_HOLD_S && valid(c.feel);
 }
 
 bool valid(const Look& l) {
@@ -147,6 +168,8 @@ void begin() {
     nvs.begin(NVS_NAMESPACE, false);
     current = load(NVS_KEY, DEFAULTS);
     change  = load(NVS_KEY_TRANSITIONS, DEFAULT_TRANSITIONS);
+    dance   = load(NVS_KEY_CHOREOGRAPHIES, DEFAULT_CHOREOGRAPHIES);
+    what    = nvs.getUChar(NVS_KEY_KIND, KIND_TRANSITIONS) == KIND_CHOREOGRAPHIES ? KIND_CHOREOGRAPHIES : KIND_TRANSITIONS;
     hands   = load(NVS_KEY_LOOK, DEFAULT_LOOK);
     if (!nvs.isKey(NVS_KEY_ZONE) || nvs.getString(NVS_KEY_ZONE, zone, sizeof(zone)) == 0 || !validZone(zone)) {
         strlcpy(zone, DEFAULT_TIME_ZONE, sizeof(zone));
@@ -155,23 +178,18 @@ void begin() {
     writeMailbox();
 }
 
-Result setLayout(const uint8_t* rowLengths, uint8_t rowCount) {
+Result setLayout(const uint8_t* rowLengths, uint8_t rowCount, const mailbox::Orientation& orientation) {
     Values v = current;
     uint8_t w, h;
-    const Result r = gridSize(rowLengths, rowCount, v.orientation.rowsVertical, &w, &h);
+    const Result r = gridSize(rowLengths, rowCount, orientation.rowsVertical, &w, &h);
     if (r != OK) return r;
+    if (!isSize(w, h)) return ERR_SIZE;
     memset(v.rowLengths, 0, sizeof(v.rowLengths));
     memcpy(v.rowLengths, rowLengths, rowCount);
-    v.rowCount = rowCount;
-    shift = {};
-    return apply(v);
-}
-
-Result setOrientation(const mailbox::Orientation& orientation) {
-    Values v = current;
+    v.rowCount    = rowCount;
     v.orientation = orientation;
     shift = {};
-    return apply(v);   // swapping width and height never changes the number of positions
+    return apply(v);
 }
 
 Result setDigitStyle(DigitStyle newStyle) {
@@ -184,6 +202,20 @@ Result setDigitStyle(DigitStyle newStyle) {
 }
 
 DigitStyle digitStyle() { return style; }
+
+Result setKind(Kind newKind) {
+    if (newKind > KIND_CHOREOGRAPHIES) return ERR_RANGE;
+    if (newKind == what) return OK;
+    what = newKind;
+    changes++;
+    nvs.putUChar(NVS_KEY_KIND, what);
+    return OK;
+}
+
+Kind kind() { return what; }
+
+Result                setChoreographies(const Choreographies& c) { return storeIfNew(NVS_KEY_CHOREOGRAPHIES, dance, c); }
+const Choreographies& choreographies()                           { return dance; }
 
 Result             setTransitions(const Transitions& t) { return storeIfNew(NVS_KEY_TRANSITIONS, change, t); }
 const Transitions& transitions()                        { return change; }

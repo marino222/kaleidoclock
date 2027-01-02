@@ -10,8 +10,9 @@
 // see below). The web UI (web_api) calls the same functions.
 //
 // Slice 1 commands (the full set is in README.md, USB commands):
-//   layout 2 2              nodes per row, one number per row
-//   orient h first first    rows h/v, row 0 first/last, pos 0 first/last
+//   layout v first first 3 3 3 3 3 3 3 3
+//                           rows h/v, row 0 first/last, pos 0 first/last, then
+//                           the nodes per row. Only the sizes of settings::isSize()
 //   rotation 1              display rotation 0..3
 //   brightness 70           0..100 %
 //   repeat 5                repeat period P in seconds
@@ -24,10 +25,15 @@
 //   time                    back to the time
 //   style closed            digits closed (third hand) or mechanical (two hands)
 //   transitions turn line   which ones may run at the minute change: direct turn
-//                           oppose line right centre. Only one: always that one
+//                           oppose line right centre wave. Only one: always that one
 //   change 8 50 50 smooth   seconds, speeding up and braking (0..100 each), and
 //                           the ending: smooth swing bounce
-//   play line               shows a transition now
+//   kind choreographies     what runs at the minute change: transitions or
+//                           choreographies
+//   choreographies waves star   which ones may run: waves circle spiral loom star
+//   dance 20 2 40 40 smooth 10  seconds for all of it, seconds of pause on the
+//                           figure, then the same as in change
+//   play line               shows a transition or a choreography now
 //   look ffffff 000000 90 10  color of the hands and the background, length in %,
 //                           width in px
 //   view 6 0                development: the array shows the grid from x = 6, y = 0

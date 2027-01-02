@@ -2,6 +2,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include "choreographies.h"
 #include "clock_engine.h"
 #include "color.h"
 #include "mailbox.h"
@@ -50,10 +51,20 @@ void answer(bool ok, const char* reason = "a value is missing or out of range") 
 }
 
 void answer(settings::Result r) {
-    answer(r == settings::OK, r == settings::ERR_TOO_BIG ? "too many dials" : "a value is out of range");
+    answer(r == settings::OK, r == settings::ERR_TOO_BIG ? "too many dials"
+                              : r == settings::ERR_SIZE  ? "no clock has this size" : "a value is out of range");
 }
 
 // --- GET ---
+
+// The names of the ticked entries of a list, with spaces in between.
+String names(uint8_t ticked, uint8_t count, const char* (*name)(uint8_t)) {
+    String list;
+    for (uint8_t i = 0; i < count; i++) {
+        if (ticked >> i & 1) list += (list.isEmpty() ? "" : " ") + String(name(i));
+    }
+    return list;
+}
 
 void getSettings() {
     const settings::Values&      v = settings::get();
@@ -61,22 +72,25 @@ void getSettings() {
     const settings::Look&        l = settings::look();
     const mailbox::GridPos       view = settings::view();
 
-    String rows, ticked;
+    const settings::Choreographies& c = settings::choreographies();
+
+    String rows;
     for (uint8_t i = 0; i < v.rowCount; i++) rows += (i > 0 ? " " : "") + String(v.rowLengths[i]);
-    for (uint8_t i = 0; i < transitions::COUNT; i++) {
-        if (t.ticked >> i & 1) ticked += (ticked.isEmpty() ? "" : " ") + String(transitions::name(transitions::Transition(i)));
-    }
+    const String ticked  = names(t.ticked, transitions::COUNT, [](uint8_t i) { return transitions::name(transitions::Transition(i)); });
+    const String dancing = names(c.ticked, choreographies::COUNT, [](uint8_t i) { return choreographies::name(choreographies::Choreography(i)); });
     char hands[7], back[7];
     color::toHex(l.handColor, hands);
     color::toHex(l.backColor, back);
 
-    static char json[900];   // the rows of 72 single dials: 144 characters
+    static char json[900];
     snprintf(json, sizeof(json),
-             "{\"revision\":%u,\"ticked\":\"%s\",\"duration\":%u,\"speedup\":%u,\"brake\":%u,\"ending\":\"%s\",\"size\":%u,"
+             "{\"revision\":%u,\"kind\":\"%s\",\"ticked\":\"%s\",\"duration\":%u,\"speedup\":%u,\"brake\":%u,\"ending\":\"%s\",\"size\":%u,"
+             "\"choreographies\":{\"ticked\":\"%s\",\"duration\":%u,\"hold\":%u,\"speedup\":%u,\"brake\":%u,\"ending\":\"%s\",\"size\":%u},"
              "\"hands\":\"#%s\",\"back\":\"#%s\",\"length\":%u,\"width\":%u,\"style\":\"%s\","
              "\"brightness\":%u,\"rotation\":%u,"
              "\"rows\":\"%s\",\"vertical\":%u,\"row0last\":%u,\"pos0last\":%u,\"viewx\":%u,\"viewy\":%u}",
-             settings::revision(), ticked.c_str(), t.durationS, t.feel.speedUp, t.feel.brake, transitions::name(t.feel.ending), t.feel.sizeDeg,
+             settings::revision(), settings::kind() == settings::KIND_CHOREOGRAPHIES ? "choreographies" : "transitions", ticked.c_str(), t.durationS, t.feel.speedUp, t.feel.brake, transitions::name(t.feel.ending), t.feel.sizeDeg,
+             dancing.c_str(), c.durationS, c.holdS, c.feel.speedUp, c.feel.brake, transitions::name(c.feel.ending), c.feel.sizeDeg,
              hands, back, l.lengthPct, l.width,
              settings::digitStyle() == settings::STYLE_CLOSED ? "closed" : "mechanical",
              v.brightnessPct, v.rotation,
@@ -102,30 +116,59 @@ bool words(const char* name, Fn take) {
 // a page that shows old values cannot bring them back.
 bool numberIfSent(const char* name, uint8_t* out) { return !web->hasArg(name) || number(name, out); }
 
+bool feelIfSent(mailbox::Feel* f) {
+    return numberIfSent("speedup", &f->speedUp) && numberIfSent("brake", &f->brake) && numberIfSent("size", &f->sizeDeg) &&
+           (!web->hasArg("ending") || transitions::fromName(text("ending").c_str(), &f->ending));
+}
+
+// "ticked": names with spaces in between. One: the type of the list's entries.
+template <typename One>
+bool tickedIfSent(uint8_t* ticked, bool (*fromName)(const char*, One*)) {
+    if (!web->hasArg("ticked")) return true;
+    *ticked = 0;
+    return words("ticked", [&](const char* word) {
+        One one;
+        if (!fromName(word, &one)) return false;
+        *ticked |= 1 << one;
+        return true;
+    });
+}
+
 void postTransitions() {
     settings::Transitions t = settings::transitions();
-    bool ok = true;
-    if (web->hasArg("ticked")) {
-        t.ticked = 0;
-        ok = words("ticked", [&](const char* word) {
-            transitions::Transition one;
-            if (!transitions::fromName(word, &one)) return false;
-            t.ticked |= 1 << one;
-            return true;
-        });
-    }
-    if (!ok || !numberIfSent("duration", &t.durationS) || !numberIfSent("speedup", &t.feel.speedUp) ||
-        !numberIfSent("brake", &t.feel.brake) || !numberIfSent("size", &t.feel.sizeDeg) ||
-        (web->hasArg("ending") && !transitions::fromName(text("ending").c_str(), &t.feel.ending))) {
+    if (!tickedIfSent<transitions::Transition>(&t.ticked, transitions::fromName) ||
+        !numberIfSent("duration", &t.durationS) || !feelIfSent(&t.feel)) {
         return answer(false);
     }
     answer(settings::setTransitions(t));
 }
 
+void postChoreographies() {
+    settings::Choreographies c = settings::choreographies();
+    if (!tickedIfSent<choreographies::Choreography>(&c.ticked, choreographies::fromName) ||
+        !numberIfSent("duration", &c.durationS) || !numberIfSent("hold", &c.holdS) || !feelIfSent(&c.feel)) {
+        return answer(false);
+    }
+    answer(settings::setChoreographies(c));
+}
+
+void postKind() {
+    const String kind = text("kind");
+    if      (kind == "transitions")    answer(settings::setKind(settings::KIND_TRANSITIONS));
+    else if (kind == "choreographies") answer(settings::setKind(settings::KIND_CHOREOGRAPHIES));
+    else                               answer(false);
+}
+
+// name: a transition or a choreography. No name is in both lists.
 void postPlay() {
-    transitions::Transition t;
-    if (!transitions::fromName(text("name").c_str(), &t)) return answer(false);
-    answer(clock_engine::play(t), "the clock shows no time");
+    const String name = text("name");
+    transitions::Transition      t;
+    choreographies::Choreography c;
+    bool played;
+    if      (transitions::fromName(name.c_str(), &t))    played = clock_engine::play(t);
+    else if (choreographies::fromName(name.c_str(), &c)) played = clock_engine::play(c);
+    else return answer(false);
+    answer(played, "the clock doesn't know the time yet");
 }
 
 void postLook() {
@@ -168,8 +211,7 @@ void postLayout() {
     if (!ok || !yesNo("vertical", &o.rowsVertical) || !yesNo("row0last", &o.row0Last) || !yesNo("pos0last", &o.pos0Last)) {
         return answer(false);
     }
-    const settings::Result r = settings::setLayout(rows, count);
-    answer(r != settings::OK ? r : settings::setOrientation(o));
+    answer(settings::setLayout(rows, count, o));
 }
 
 void postView() {
@@ -233,6 +275,8 @@ void begin(WebServer& server) {
     web = &server;
     server.on("/api/settings", HTTP_GET, getSettings);
     onPost("/api/transitions", postTransitions);
+    onPost("/api/choreographies", postChoreographies);
+    onPost("/api/kind",        postKind);
     onPost("/api/play",        postPlay);
     onPost("/api/look",        postLook);
     onPost("/api/style",       postStyle);

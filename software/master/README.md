@@ -75,6 +75,7 @@ flowchart LR
   sysclock --> clock_engine
   digits --> clock_engine
   transitions --> clock_engine
+  choreographies --> clock_engine
   wifi_link --> notice
   time_source --> notice
   notice -- hints --> widget_engine
@@ -109,7 +110,7 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `usb_cmd` | Text commands over USB → `settings`, `clock_engine`, `widget_engine`. Receives the update image | 0 | ✅ |
 | `http_server` | The ESP32's web server, but up to 5 connections at once. A silent one doesn't hold up the others | 0 | ✅ |
 | `web_ui` | Serves the web page, the Wi-Fi setup and the time zone | 0 | ✅ |
-| `web_api` | What the page can read and set: transitions, look, display, arrangement, tests. Calls the same functions as `usb_cmd` | 0 | ✅ |
+| `web_api` | What the page can read and set: movements, look, display, arrangement, tests. Calls the same functions as `usb_cmd` | 0 | ✅ |
 | `replica` | Sends the finished angles to every open web page (at most two), 20 times per second. The page draws the whole clock from them, live | 0 | ✅ |
 | `master_update` | Writes a new master firmware into the unused firmware slot and switches to it | 0 | ✅ |
 | `web/` | The page, see [Web page](#web-page) | – | ✅ |
@@ -118,10 +119,11 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `wifi_link` | Joins the home network. Opens its own access point for the setup if that fails. Keeps the passwords | 0 | ✅ |
 | `time_source` | Sets the system clock via NTP, with the time zone | 0 | ✅ |
 | `notice` | Decides what is on the displays besides the clock: ring, QR code, "No Wi-Fi", "No time", the numbers for the arrangement | 0 | ✅ |
-| `settings` | The user's settings: layout, orientation, rotation, brightness, repeat period, time zone, digit style, transitions, look of the hands. Loads them from NVS at boot, stores every change at once | 0 | ✅ |
+| `settings` | The user's settings: layout, orientation, rotation, brightness, repeat period, time zone, digit style, movements, look of the hands. Loads them from NVS at boot, stores every change at once | 0 | ✅ |
 | `clock_engine` | Clock mode: decides **what** the hands do and **when**, and writes it as a motion into the mailbox, plus the clock look of every node. Shows the time. `move` and the wave are for tests | 0 | ✅ |
 | `digits` | The shapes of the digits: where the hands of a dial point | 0 | ✅ |
 | `transitions` | The seven ways from one time to the next, as a motion per dial | 0 | ✅ |
+| `choreographies` | The five choreographies: a figure, then the way to the time, as a motion per dial | 0 | ✅ |
 | `color` | `ffa500` ↔ RGB565, the color format of the displays | 0 | ✅ |
 | `widget_engine` | Widget mode: builds the widget of one node: elements, where they sit on the display, fonts, texts | 0 | ✅ |
 | `mailbox` | Hand-over between the cores. Holds state, not messages | both | ✅ |
@@ -132,7 +134,7 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `addr_tx` | ADDR chain: `TRUNK` every 100 ms, from the layout | 1 | ✅ |
 | `update_tx` | Slave update: replaces the normal frames by the update rounds | 1 | ✅ |
 
-The protocol comes from [`shared/protocol.h`](../shared/protocol.h). `digits`, `transitions`, `color`, `clock_animator`, `grid_map` and `scheduler` touch no hardware and are unit-tested on the PC.
+The protocol comes from [`shared/protocol.h`](../shared/protocol.h). `digits`, `transitions`, `choreographies`, `color`, `clock_animator`, `grid_map` and `scheduler` touch no hardware and are unit-tested on the PC.
 
 **Why `clock_animator` is on core 1.** Its angles change every frame. On core 0 a Wi-Fi burst could delay them, and the hands would stutter. What changes rarely, the decision, is on core 0 (`clock_engine`).
 
@@ -155,7 +157,15 @@ Details are in the headers: the motion in [`mailbox.h`](src/mailbox.h), the repe
 
 ## Grid and orientation
 
-The grid is exactly as big as the attached array. The layout (nodes per row, the same numbers as in `TRUNK`) sets its size: `[2, 2]` is 2 × 2. Rows of different lengths leave grid positions without a node at the end of the short rows. The grid has at most 72 positions: `layout` refuses more.
+The grid is exactly as big as the attached array. The layout (nodes per row, the same numbers as in `TRUNK`) sets its size. Four sizes exist, `layout` refuses all others:
+
+| Grid | Nodes | Shows |
+| --- | --- | --- |
+| 8 x 3 | 24 | The time |
+| 6 x 8 | 48 | Movements only, no digits yet |
+| 12 x 6, 6 x 12 | 72 | Movements only, no digits yet |
+
+A smaller test array is set up as 8 x 3 and shows its top left corner.
 
 The ADDR chain decides which node is row r, pos p. The orientation decides its grid position. Row and pos belong to the ADDR chain only. Grid positions use x and y. Every row starts at the trunk, so there is no snake, and three switches cover every rectangular array:
 
@@ -208,20 +218,20 @@ Plain JavaScript without a library. The browser keeps the page and only loads it
 | --- | --- |
 | `index.html`, `style.css` | Structure and look, light and dark |
 | `app.js` | Talks to the clock. The panels |
-| `views.js` | The clock in the middle, in 3D (WebGL) or flat. The flat one is also used where WebGL is missing |
-| `movement.js`, `movement.css` | The moving tiles and the speed diagram |
-| `arrange.js` | Arrangement by tapping displays 1 and 2 |
+| `views.js` | The clock in the middle, drawn with the real proportions |
+| `movement.js`, `movement.css` | The moving tiles and the speed diagram, for transitions and for choreographies |
+| `arrange.js` | The four sizes. Arrangement by tapping displays 1 and 2 |
 | `start.js` | The guide for a new clock |
 | `zones.js` | Time zone table |
 
 - **Only changed values are sent.** Two open pages don't overwrite each other.
-- **`movement.js` repeats the math of `clock_animator` and `transitions`** for the previews. A change there needs the same change here.
+- **`movement.js` repeats the math of `clock_animator`, `transitions` and `choreographies`** for the previews. A change there needs the same change here.
 
 ## Showing the time
 
-The time needs a grid of 8 x 3. On any other grid the hands rest at the lower left.
+The time needs a grid of 8 x 3. On the larger grids the movement runs every minute too, and the hands end in one of the figures below.
 
-- **Minute change:** the movement starts 8 s early (adjustable, 3 to 20 s) and ends at second 0. In between the hands rest.
+- **Minute change:** the movement starts early enough to end at second 0. In between the hands rest.
 - **Jump:** after power-on or a new time zone, the hands go straight to the right time within 3 s.
 
 Two hands can't draw every digit completely. So there are two styles:
@@ -229,11 +239,15 @@ Two hands can't draw every digit completely. So there are two styles:
 | Style | Look |
 | --- | --- |
 | `mechanical` (default) | Two hands per dial, as in a real clock. 3, 4, 6, 8 and 9 have a small gap. Unused dials rest at the lower left |
-| `closed` | A third hand closes the gap. Unused dials of 1, 4 and 7 are black. Both fade in the last third of the movement |
+| `closed` | A third hand closes the gap. Unused dials of 1, 4 and 7 are black |
 
-While a dial needs no third hand, it lies hidden under hand 1.
+While the hands move, every dial shows two of them, also in the closed style. The third hand fades out at the start. It comes back in the last 12 % of the movement, and the unused dials go dark in the same time.
 
-There are seven ways from one time to the next. In all but `direct` every dial takes part, also the black ones:
+A setting decides what runs at the minute change: a transition or a choreography. The user ticks the ones they like. The clock picks a random one of them, never the same twice in a row.
+
+### Transitions
+
+The hands go straight to the new time. In all but `direct` every dial takes part, also the black ones:
 
 | Transition | Movement |
 | --- | --- |
@@ -245,9 +259,25 @@ There are seven ways from one time to the next. In all but `direct` every dial t
 | `centre` | A wave, from the centre outwards |
 | `wave` | Like `line`, but every dial is a bit further: the lines form a wave that runs across the clock |
 
-The user ticks the ones they like. The clock picks a random one of them, never the same twice in a row. The feel is one setting for all: duration, speeding up, braking, and the ending (`smooth`, `swing` past the target, `bounce`). `swing` and `bounce` come after the way and take less than a second. Their size is 3 to 20°.
+The feel is one setting for all: duration (3 to 20 s), speeding up, braking, and the ending (`smooth`, `swing` past the target, `bounce`). `swing` and `bounce` come after the way and take less than a second. Their size is 3 to 20°.
 
-To test it on the 2x2: `layout 3 3 3 3 3 3 3 3` makes it a corner of the full grid, `view 6 0` moves it to the last digit.
+### Choreographies
+
+The hands form a figure, pause, then turn to the new time. They end exactly on it, no transition follows.
+
+| Choreography | Figure | Way to the time |
+| --- | --- | --- |
+| `waves` | Vertical lines | All clockwise, column after column |
+| `circle` | Rings around the centre | Hands against each other, from the centre outwards |
+| `spiral` | All hands point to the centre | All clockwise, from the centre outwards |
+| `loom` | Horizontal lines | Hands against each other, the lower half mirrored |
+| `star` | Diagonals that meet in stars | Hands against each other, two extra turns |
+
+They have a feel of their own: duration of the whole (12 to 40 s), pause on the figure (0 to 5 s), and the same curve and ending as above for the way to the time. The way to the figure takes 35 % of the time without the pause.
+
+The figures come from [clockclock24-replica](https://github.com/Vallasc/clockclock24-replica) (GPL-3.0).
+
+To test on the 2x2: `view 6 0` moves it from the top left corner to the last digit.
 
 ## Firmware update of the slaves
 
@@ -267,8 +297,7 @@ One line per command, one reply line. Every setting is stored in NVS at once. Th
 
 | Command | Effect |
 | --- | --- |
-| `layout 2 2` | Nodes per row. Also the grid size |
-| `orient h first first` | Rows `h`/`v`, row 0 `first`/`last`, pos 0 `first`/`last` |
+| `layout v first first 3 3 3 3 3 3 3 3` | Rows `h`/`v`, row 0 `first`/`last`, pos 0 `first`/`last`, then the nodes per row |
 | `rotation 1` | Display rotation 0–3 |
 | `brightness 70` | 0–100 %. The master applies the gamma and sends the PWM duty |
 | `repeat 5` | Repeat period P in seconds |
@@ -279,9 +308,12 @@ One line per command, one reply line. Every setting is stored in NVS at once. Th
 | `clock 1 0` | That node back to the clock |
 | `time` | Back to the time after `wave` or `move` |
 | `style closed` | Digit style: `mechanical` or `closed` |
+| `kind choreographies` | What runs at the minute change: `transitions` or `choreographies` |
 | `transitions turn line` | Which transitions may run. Only one: always that one |
 | `change 8 40 40 swing 10` | Duration in s, speeding up and braking in % of it (at most 100 together), ending `smooth`, `swing` or `bounce`, its size in degrees |
-| `play line` | Shows a transition now: back one minute, then forward again |
+| `choreographies waves star` | Which choreographies may run |
+| `dance 20 2 40 40 smooth 10` | Duration and pause in s, then as in `change` |
+| `play line` | Shows a transition or a choreography now: back one minute, then forward again |
 | `look ffffff 000000 90 10` | Color of the hands and the background, length in %, width in px |
 | `view 6 0` | Development: a small array shows another part of a large grid, here from x = 6, y = 0 on. Not stored |
 | `wifi "name" "password"` | Joins this Wi-Fi. Open network: `""` |

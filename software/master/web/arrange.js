@@ -5,11 +5,29 @@
 // (the direction). The real displays show the two numbers meanwhile. They are
 // right even when the stored arrangement is wrong (notice::showNumbers).
 
-const MAX_DIALS = 72;
+// The clocks that exist, width x height. The firmware refuses other sizes.
+const SIZES = [[8, 3], [6, 8], [12, 6], [6, 12]];
 let first = -1, second = -1;     // tapped dials, -1 = not yet
 
+// The "rows" of /api/layout: how many displays each row has.
+const rowsOf = ({ width, height }, vertical) =>
+  Array(vertical ? width : height).fill(vertical ? height : width).join(" ");
+
+// One button per size, with a small drawing of its grid.
+for (const [width, height] of SIZES) {
+  const b = document.createElement("button");
+  const dots = Array.from({ length: width * height }, (_, i) => `<circle cx="${i % width + .5}" cy="${Math.floor(i / width) + .5}" r=".4"/>`);
+  b.innerHTML = `<svg viewBox="0 0 ${width} ${height}" style="width:${width * 5}px;height:${height * 5}px" aria-hidden="true">${dots.join("")}</svg>` +
+                `<b>${width} × ${height}</b><span>${width * height} displays</span>`;
+  b.setAttribute("role", "radio");
+  b.onclick = () => { editing = { width, height }; restartArrange(); };
+  $("sizeBox").append(b);
+  $("gridSize").append(new Option(`${width} × ${height}, ${width * height} displays`, `${width}x${height}`));
+}
+
 function beginArrange() {
-  editing = look ? { width: look.width, height: look.height } : { width: 8, height: 3 };
+  const known = look && SIZES.some(([w, h]) => w === look.width && h === look.height);
+  editing = known ? { width: look.width, height: look.height } : { width: 8, height: 3 };
   restartArrange();
   test({ do: "numbers", on: 1 }, "The displays show 1 and 2.");
 }
@@ -53,9 +71,9 @@ function tapArrange(i) {
 // The values of /api/layout.
 function arrangement() {
   const { width: w, height: h } = editing, x = first % w, y = Math.floor(first / w);
-  const down = w * h > 1 && beside(first, second) === "down";
-  const right = x === w - 1 && w > 1, bottom = y === h - 1 && h > 1;
-  return { rows: Array(down ? w : h).fill(down ? h : w).join(" "), vertical: +down,
+  const down = beside(first, second) === "down";
+  const right = x === w - 1, bottom = y === h - 1;
+  return { rows: rowsOf(editing, down), vertical: +down,
            row0last: +(down ? right : bottom), pos0last: +(down ? bottom : right) };
 }
 
@@ -70,31 +88,19 @@ function numbersOf({ vertical, row0last, pos0last }) {
 }
 
 function drawArrange() {
-  const { width, height } = editing, one = width * height === 1;
-  const done = second >= 0 || (one && first >= 0);
-  $("wide").textContent = width;
-  $("high").textContent = height;
-  $("wideLess").disabled = width <= 1;
-  $("highLess").disabled = height <= 1;
-  $("wideMore").disabled = (width + 1) * height > MAX_DIALS;
-  $("highMore").disabled = width * (height + 1) > MAX_DIALS;
+  const { width, height } = editing;
+  const done = second >= 0;
+  SIZES.forEach(([w, h], i) => $("sizeBox").children[i].setAttribute("aria-checked", w === width && h === height));
+  $("noTime").hidden = width === 8 && height === 3;
   $("arrangeSay").textContent = done ? "These are the numbers of all displays. Number 1 and 2 have to match the real ones."
     : first < 0 ? "Look at the real clock: where is the 1? Tap that display here."
     : "And where is the 2?";
   $("turnBox").hidden = $("arrangeSave").hidden = !done;
   $("arrangeAgain").hidden = first < 0;
-  view.setMarks(done ? numbersOf(one ? { vertical: 0, row0last: 0, pos0last: 0 } : arrangement())
+  view.setMarks(done ? numbersOf(arrangement())
     : Array.from({ length: width * height }, (_, i) => i === first ? "1" : first >= 0 && beside(first, i) || first < 0 && isCorner(i) ? "?" : null));
 }
 
-function resize(dw, dh) {
-  editing = { width: editing.width + dw, height: editing.height + dh };
-  restartArrange();
-}
-$("wideLess").onclick = () => resize(-1, 0);
-$("wideMore").onclick = () => resize(1, 0);
-$("highLess").onclick = () => resize(0, -1);
-$("highMore").onclick = () => resize(0, 1);
 $("arrangeAgain").onclick = restartArrange;
 $("turn").onclick = async () => {
   const rotation = (Number($("rotation").value) + 1) % 4;

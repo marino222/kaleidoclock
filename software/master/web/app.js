@@ -62,6 +62,7 @@ function draw() {
   $("status").textContent = statusText();
   $("sayWifi").textContent = state.wifi === "connected" ? state.ssid : "Not connected";
   drawZone();
+  drawRunning();
 }
 
 function statusText() {
@@ -204,6 +205,7 @@ function takeHands(text) {
   $("clock").classList.remove("old");
   $("liveNote").hidden = true;
   requestDraw();
+  drawRunning();
 }
 
 const progress = () => Math.min(1, (performance.now() - stepStart) / STEP_MS);
@@ -232,47 +234,22 @@ function drawLive() {
   if (p < 1) requestDraw();
 }
 
-// --- The clock in the middle: 3D (views.js), or flat where that is not possible
-//     or not wanted. Both do the same, so the rest of the page doesn't care.
+// --- The clock in the middle (views.js) ---
 
-let view = null;
+const view = createFlatView($("live"));
+view.onTap = i => tapped(i);
 let editing = null;          // {width, height} while the arrangement is being set (arrange.js)
-
-function setView(solid) {
-  const canvas = document.createElement("canvas");   // a canvas is 3D or flat for good
-  canvas.id = "live";
-  $("live").replaceWith(canvas);
-  view?.destroy();
-  $("clock").classList.add("solid");                 // its size counts from the start
-  view = solid ? create3dView(canvas) : null;
-  $("clock").classList.toggle("solid", !!view);
-  $("solid").setAttribute("aria-pressed", !!view);
-  if (view) view.onLost = () => setView(false);
-  else if (solid) { setView(false); return; }        // no WebGL here
-  else view = createFlatView(canvas);
-  view.onTap = tapped;
-  view.setTheme(document.documentElement.dataset.theme === "dark");
-  showLook();
-  if (to.length) view.setDials(to);
-  facing();
-}
 
 // The part of the look the picture needs. While the arrangement is being set, the
 // grid is the one on the page, not yet the clock's.
 function showLook() {
   const grid = editing || look || { width: 8, height: 3 };   // before the first message: the usual clock
-  if (!view) return;
-  document.documentElement.style.setProperty("--w", grid.width);
-  document.documentElement.style.setProperty("--h", grid.height);
   const plain = { back: "#000000", colors: ["#ffffff", "#ffffff"], lengths: [90, 90], widths: [10, 10] };
   view.setLook({ ...(look || plain), width: grid.width, height: grid.height });
+  const other = !!look && (look.width !== 8 || look.height !== 3);
+  $("sizeHint").hidden = !other;
+  if (other) $("sizeHint").textContent = `No digits for ${look.width * look.height} displays yet. The hands end in a pattern.`;
 }
-
-// To the front where the right dial has to be hit.
-const facing = () => view.front(shown === "developer" || shown === "arrange");
-
-const stored = (key, value) => { try { return value === undefined ? localStorage[key] : localStorage[key] = value; } catch { /* not allowed on a sign-in page */ } };
-$("solid").onclick = () => { const on = !$("clock").classList.contains("solid"); stored("view", on ? "3d" : "flat"); setView(on); };
 
 // The dot on the diagram runs while the clock changes the minute. Play first
 // goes back one minute: that is not the movement.
@@ -282,9 +259,9 @@ function noticeMovement(next) {
   const same = to.length === next.length && next.every((d, i) => !d || !to[i] || d.a.every((a, k) => Math.abs(turn(a, to[i].a[k])) < .05));
   if (!same) {
     if (!moving && to.length === next.length) {
-      const left = 60 - Number(state?.time?.slice(17) || 0);
+      const left = 60 - Number(state?.time?.slice(17) || 0), { feel } = lists[played || $("kind").value];
       if (backFirst && left > feel.get().duration + 2) backFirst = false;
-      else { backFirst = false; feel.run(feel.get().duration * 1000); }
+      else { backFirst = false; played = ""; feel.run(); }
     }
     moving = true;
     lastChange = now;
@@ -297,9 +274,10 @@ const deviceDark = matchMedia("(prefers-color-scheme: dark)");
 function setTheme(wanted) {
   const device = deviceDark.matches ? "dark" : "light";
   try { wanted && wanted !== device ? localStorage.theme = wanted : wanted && localStorage.removeItem("theme"); } catch { /* not allowed on a sign-in page */ }
-  const saved = stored("theme");
+  let saved;
+  try { saved = localStorage.theme; } catch { /* see above */ }
   document.documentElement.dataset.theme = wanted || saved || device;
-  view?.setTheme(document.documentElement.dataset.theme === "dark");
+  view.setTheme(document.documentElement.dataset.theme === "dark");
 }
 $("theme").onclick = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
 deviceDark.onchange = () => setTheme();
@@ -324,14 +302,17 @@ function showPanel() {
     if (name) $("title-" + name).focus({ preventScroll: true });
     else document.querySelector(`#stage [href="#${before}"]`)?.focus({ preventScroll: true });
     if (name === "wifi" && !scanning) scan();
-    tiles.show(name === "movement");
+    showKind();
     if (name === "arrange") beginArrange();
     if (before === "arrange") endArrange();
-    facing();
   };
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (document.startViewTransition && !calm && !document.hidden) document.startViewTransition(change).ready.catch(() => {});   // cut short by the next one
-  else change();
+  if (!document.startViewTransition || calm || document.hidden) return change();
+  const root = document.documentElement.classList;
+  root.add("moving");
+  const moving = showPanel.last = document.startViewTransition(change);
+  moving.ready.catch(() => {});                      // cut short by the next one
+  moving.finished.finally(() => { if (showPanel.last === moving) root.remove("moving"); });
 }
 addEventListener("hashchange", showPanel);
 for (const a of document.querySelectorAll("#stage a, #panel a")) a.onclick = () => { cameFromClock = true; };
@@ -368,38 +349,66 @@ function showChoices() {
 
 // --- Settings: read once, and again when the page comes back to the front ---
 
-const play = name => { backFirst = true; return send("/api/play", { name }, "Plays as soon as the hands rest."); };
-let ticked = [];            // names of the chosen transitions
-const tiles = createTiles($("tiles"), {
-  onToggle: names => { ticked = names; send("/api/transitions", { ticked: names.join(" ") }); },
-  onPlay: play,
-});
-const feel = createFeel($("feel"), changed => { send("/api/transitions", changed); tiles.feel(feel.get()); });
+// The two kinds of movement, each with its tiles and its curve (movement.js). The
+// page shows the kind that the clock uses. The keys are also the API's names.
+let played = "";            // the kind that plays next because of a press here
+const play = (kind, name) => { backFirst = true; played = kind; return send("/api/play", { name }, "Plays as soon as the hands rest."); };
+function createList(kind, tilesBox, feelBox) {
+  const path = "/api/" + kind;
+  const list = { ticked: [] };     // names of the chosen ones
+  list.tiles = createTiles($(tilesBox), kind, {
+    onToggle: names => { list.ticked = names; send(path, { ticked: names.join(" ") }); },
+    onPlay: name => play(kind, name),
+  });
+  list.feel = createFeel($(feelBox), kind, changed => { send(path, changed); list.tiles.feel(list.feel.get()); });
+  list.set = s => {
+    list.ticked = s.ticked.split(" ");
+    list.tiles.set(list.ticked);
+    list.feel.set({ duration: s.duration, hold: s.hold, speedup: s.speedup, brake: s.brake, ending: s.ending, size: s.size });
+    list.tiles.feel(list.feel.get());
+  };
+  return list;
+}
+const lists = { transitions: createList("transitions", "tiles", "feel"),
+                choreographies: createList("choreographies", "danceTiles", "danceFeel") };
 
-const UNITS = { width: " px", length: " %", brightness: " %" };
+function showKind() {
+  const kind = $("kind").value;
+  for (const [name, { tiles }] of Object.entries(lists)) {
+    $(name).hidden = name !== kind;
+    tiles.show(shown === "movement" && name === kind);
+  }
+  $("kindNote").textContent = (kind === "transitions" ? "The hands go straight to the new time."
+    : "The hands form a figure first. Then they turn to the new time.") + " The clock picks one of the chosen at random.";
+}
+$("kind").onchange = () => { showKind(); send("/api/kind", values("kind")); };
+
+const UNITS = { width: " px", length: " %", brightness: " %", speed: " °/s", deg1: "°", deg2: "°" };
 const showValue = id => {
   const e = $(id);
   $(id + "Out").textContent = e.value + UNITS[id];
   e.style.setProperty("--part", (e.value - e.min) / (e.max - e.min) * 100 + "%");
 };
-for (const id in UNITS) $(id).addEventListener("input", () => showValue(id));
+for (const id in UNITS) {
+  $(id).addEventListener("input", () => showValue(id));
+  showValue(id);
+}
 
 async function loadSettings() {
   try {
     const s = await (await fetch("/api/settings")).json();
     if (document.querySelector("input[type=range]:active")) { setTimeout(loadSettings, 500); return; }   // not under a finger
     revision = s.revision;
-    ticked = s.ticked.split(" ");
-    tiles.set(ticked);
-    feel.set({ duration: s.duration, speedup: s.speedup, brake: s.brake, ending: s.ending, size: s.size });
-    tiles.feel(feel.get());
-    for (const id of ["style", "hands", "back", "width", "length",
-                      "brightness", "rotation", "rows", "vertical", "viewx", "viewy"]) $(id).value = s[id];
+    lists.transitions.set(s);
+    lists.choreographies.set(s.choreographies);
+    for (const id of ["kind", "style", "hands", "back", "width", "length",
+                      "brightness", "rotation", "vertical"]) $(id).value = s[id];
     for (const id in UNITS) showValue(id);
     nameSides();
     $("row0last").value = s.row0last;
     $("pos0last").value = s.pos0last;
-    showGrid();
+    showGrid(s);
+    showKind();
     showChoices();
     sayValues();
   } catch { setTimeout(loadSettings, 3000); }
@@ -407,7 +416,8 @@ async function loadSettings() {
 
 // The values next to the clock.
 function sayValues() {
-  $("sayMovement").textContent = `${ticked.length} ${ticked.length === 1 ? "movement" : "movements"}, ${feel.get().duration} s`;
+  const kind = $("kind").value, { ticked } = lists[kind];
+  $("sayMovement").textContent = `${ticked.length} ${ticked.length === 1 ? kind.slice(0, -1).replace("ie", "y") : kind}`;
   $("sayLook").textContent = $("style").selectedOptions[0].text;
   $("sayDisplay").textContent = `${$("brightness").value} %`;
   $("styleNote").textContent = $("style").value === "closed"
@@ -444,25 +454,47 @@ function nameSides() {
   }
 }
 
-function showGrid() {
-  const rows = $("rows").value.trim().split(/[\s,]+/).map(Number);
-  const ok = rows.every(n => Number.isInteger(n) && n > 0);
-  const size = ok ? [Math.max(...rows), rows.length] : [];
-  if ($("vertical").value === "1") size.reverse();
-  $("gridNote").textContent = !ok ? "Only numbers, for example: 8 8 8"
-    : `${size[0]} wide, ${size[1]} high.` + (size[0] === 8 && size[1] === 3 ? "" : " The time needs 8 × 3.");
+// The stored rows say the size. The picker for a part of the grid has one
+// button for each place.
+function showGrid(s) {
+  const rows = s.rows.split(" ").map(Number);
+  let width = Math.max(...rows), height = rows.length;
+  if (s.vertical) [width, height] = [height, width];
+  $("gridSize").value = `${width}x${height}`;
+  if (!$("gridSize").value) $("gridSize").value = "8x3";
+  $("part").style.setProperty("--columns", width);
+  $("part").replaceChildren(...Array.from({ length: width * height }, (_, i) => {
+    const x = i % width, y = Math.floor(i / width), b = document.createElement("button");
+    b.setAttribute("aria-label", `Column ${x}, row ${y}`);
+    b.setAttribute("aria-pressed", x === s.viewx && y === s.viewy);
+    b.onclick = async () => {
+      if (await send("/api/view", { x, y }, "Shown until the next restart.")) loadSettings();
+    };
+    return b;
+  }));
 }
-$("vertical").onchange = () => { nameSides(); showGrid(); };
-$("rows").oninput = showGrid;
+$("vertical").onchange = nameSides;
 $("detail").onsubmit = async event => {
   event.preventDefault();
-  const rows = $("rows").value.trim().split(/[\s,]+/).join(" ");
+  const [width, height] = $("gridSize").value.split("x").map(Number);
+  const rows = rowsOf({ width, height }, $("vertical").value === "1");
   if (await send("/api/layout", { rows, ...values("vertical", "row0last", "pos0last") })) loadSettings();
 };
 
 // --- Developer ---
 
 const test = (values, text) => send("/api/test", values, text);
+
+// What the clock does instead of showing the time. test: /api/state. A dial
+// without a clock (null) shows the diagnostic screen or a widget.
+function drawRunning() {
+  const screens = to.filter(d => d === null).length;
+  const parts = [{ wave: "Wave running", move: "Hands at fixed angles" }[state?.test],
+                 screens && `Diagnostic screen on ${screens} ${screens === 1 ? "display" : "displays"}`].filter(Boolean);
+  const text = parts.length ? parts.join(". ") + "." : "The clock shows the time.";
+  if ($("running").textContent !== text) $("running").textContent = text;   // read aloud only when new
+  $("backToTime").disabled = !parts.length;
+}
 $("backToTime").onclick = async () => {
   if (await test({ do: "diag", on: 0 })) test({ do: "time" }, "Back to the time.");
 };
@@ -470,14 +502,14 @@ $("diagOn").onclick  = () => test({ do: "diag", on: 1 }, "Diagnostic screen on."
 $("diagOff").onclick = () => test({ do: "diag", on: 0 }, "Diagnostic screen off.");
 $("wave").onclick = () => test({ do: "wave", speed: $("speed").value }, "The wave runs until “Back to the time”.");
 $("move").onclick = () => test({ do: "move", ...values("deg1", "deg2") }, "The hands stay there until “Back to the time”.");
-$("view").onclick = () => send("/api/view", { x: $("viewx").value, y: $("viewy").value }, "Shown until the next restart.");
 
 // A tap on the clock. i: the dial, or -1. By keyboard there is no dial.
 function tapped(i) {
   if (shown === "arrange") { tapArrange(i); return; }
   if (!look || !to.length) return;
   if (shown !== "developer") {
-    if (ticked.length) play(ticked[Math.floor(Math.random() * ticked.length)]);
+    const kind = $("kind").value, { ticked } = lists[kind];
+    if (ticked.length) play(kind, ticked[Math.floor(Math.random() * ticked.length)]);
     return;
   }
   if (i < 0) return;

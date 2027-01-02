@@ -54,6 +54,16 @@ void test_grid_bad_rows_refused() {
     TEST_ASSERT_EQUAL(settings::ERR_RANGE, settings::gridSize(rows, 0, false, &w, &h));
 }
 
+void test_sizes() {
+    TEST_ASSERT_TRUE(settings::isSize(8, 3));
+    TEST_ASSERT_TRUE(settings::isSize(6, 8));
+    TEST_ASSERT_TRUE(settings::isSize(12, 6));
+    TEST_ASSERT_TRUE(settings::isSize(6, 12));
+    TEST_ASSERT_FALSE(settings::isSize(3, 8));
+    TEST_ASSERT_FALSE(settings::isSize(2, 2));
+    TEST_ASSERT_FALSE(settings::isSize(9, 8));
+}
+
 // --- brightnessToDuty ---
 
 void test_duty_ends() {
@@ -75,12 +85,12 @@ void test_duty_1_percent_stays_on() {
 
 void test_to_mailbox_defaults() {
     const mailbox::Settings s = settings::toMailbox(settings::DEFAULTS);
-    TEST_ASSERT_EQUAL(2, s.rowCount);
-    TEST_ASSERT_EQUAL(2, s.rowLengths[0]);
-    TEST_ASSERT_EQUAL(2, s.rowLengths[1]);
-    TEST_ASSERT_EQUAL(2, s.gridWidth);
-    TEST_ASSERT_EQUAL(2, s.gridHeight);
-    TEST_ASSERT_EQUAL(1, s.display.rotation);
+    TEST_ASSERT_EQUAL(8, s.rowCount);
+    TEST_ASSERT_EQUAL(3, s.rowLengths[0]);
+    TEST_ASSERT_EQUAL(3, s.rowLengths[7]);
+    TEST_ASSERT_EQUAL(8, s.gridWidth);
+    TEST_ASSERT_EQUAL(3, s.gridHeight);
+    TEST_ASSERT_EQUAL(0, s.display.rotation);
     TEST_ASSERT_EQUAL(116, s.display.brightness);
     TEST_ASSERT_EQUAL(5, s.repeatS);
 }
@@ -88,6 +98,7 @@ void test_to_mailbox_defaults() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_grid_2x2);
+    RUN_TEST(test_sizes);
     RUN_TEST(test_grid_uneven_rows_use_the_longest);
     RUN_TEST(test_grid_vertical_swaps);
     RUN_TEST(test_grid_72_fits);

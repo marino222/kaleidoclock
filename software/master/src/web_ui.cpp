@@ -4,6 +4,7 @@
 #include <DNSServer.h>
 #include <ESPmDNS.h>
 #include <WiFi.h>
+#include "clock_engine.h"
 #include "http_server.h"
 #include "master_update.h"
 #include "replica.h"
@@ -89,6 +90,7 @@ void getState() {
     json += ",\"ssid\":" + quoted(wifi_link::ssid());
     json += ",\"address\":" + quoted(wifi_link::address());
     json += ",\"zone\":" + quoted(settings::timeZone());
+    json += ",\"test\":" + quoted(clock_engine::test());
     time_source::LocalTime t;
     if (time_source::now(&t)) {
         char text[32];

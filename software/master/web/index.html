@@ -10,7 +10,6 @@
 <body>
 <header>
   <h1>Kaleidoclock</h1>
-  <button id="solid" class="icon" aria-label="Clock in 3D"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg></button>
   <button id="theme" class="icon" aria-label="Light or dark"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg></button>
 </header>
 <main>
@@ -18,19 +17,27 @@
     <p id="liveNote" class="muted" hidden></p>
     <a class="option" href="#movement"><b>Movement</b><span id="sayMovement">&nbsp;</span></a>
     <a class="option right" href="#look"><b>Look</b><span id="sayLook">&nbsp;</span></a>
-    <button id="clock" aria-label="The clock, live. Press to play a movement."><canvas id="live" class="old"></canvas></button>
+    <button id="clock" class="old" aria-label="The clock, live. Press to play a movement."><canvas id="live"></canvas></button>
     <a class="option low" href="#display"><b>Display</b><span id="sayDisplay">&nbsp;</span></a>
     <a class="option low right" href="#wifi"><b>Wi-Fi and time</b><span id="sayWifi">&nbsp;</span></a>
-    <div class="foot muted"><span>Tap the clock to play a movement</span><a href="#developer">Developer</a></div>
+    <div class="foot muted"><p id="sizeHint" hidden></p><span>Tap the clock to play a movement</span><a href="#developer">Developer</a></div>
   </div>
   <div id="panel">
 <section id="page-movement" aria-labelledby="title-movement" hidden>
   <header><h2 id="title-movement" tabindex="-1">Movement</h2>
     <button class="icon close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
-  <p class="muted">What the hands do at every minute change. The clock picks one of the chosen at random.</p>
-  <div id="tiles"></div>
-  <h3>How they move</h3>
-  <div id="feel"></div>
+  <select id="kind" class="choose" aria-label="At every minute change"><option value="transitions">Transitions</option><option value="choreographies">Choreographies</option></select>
+  <p id="kindNote" class="muted"></p>
+  <div id="transitions">
+    <div id="tiles"></div>
+    <h3>How they move</h3>
+    <div id="feel"></div>
+  </div>
+  <div id="choreographies">
+    <div id="danceTiles"></div>
+    <h3>How they move</h3>
+    <div id="danceFeel"></div>
+  </div>
 </section>
 <section id="page-look" aria-labelledby="title-look" hidden>
   <header><h2 id="title-look" tabindex="-1">Look</h2>
@@ -63,10 +70,8 @@
   <header><h2 id="title-arrange" tabindex="-1">Arrange the displays</h2>
     <button class="icon close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
   <p class="steps" aria-hidden="true"></p>
-  <div id="sizeBox">
-    <div class="stepper"><span>Side by side</span><button id="wideLess" aria-label="Fewer columns">−</button><output id="wide"></output><button id="wideMore" aria-label="More columns">+</button></div>
-    <div class="stepper"><span>On top of each other</span><button id="highLess" aria-label="Fewer rows">−</button><output id="high"></output><button id="highMore" aria-label="More rows">+</button></div>
-  </div>
+  <div id="sizeBox" role="radiogroup" aria-label="Size of the clock"></div>
+  <p id="noTime" class="muted" hidden>No time yet: digits for this size need a firmware change. The hands move every minute and end in a pattern.</p>
   <p id="arrangeSay" class="say" role="status"></p>
   <div id="turnBox">
     <p>Do the numbers on the real displays stand upright?</p>
@@ -111,45 +116,49 @@
   <header><h2 id="title-developer" tabindex="-1">Developer</h2>
     <button class="icon close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
   <p class="muted">For tests. Nothing here can damage anything.</p>
-  <button id="backToTime" class="button main">Back to the time</button>
-  <h3>Diagnostic screen</h3>
-  <p class="muted">Address, position and lost frames. Tap a dial of the clock to switch it on or off.</p>
-  <div class="pair"><button id="diagOn" class="button">All on</button><button id="diagOff" class="button">All off</button></div>
-  <h3>Wave</h3>
-  <div class="pair">
-    <div><label class="field" for="speed">Degrees per second</label><input id="speed" type="number" min="-720" max="720" value="45"></div>
-    <button id="wave" class="button">Start</button>
+  <div id="runningBox">
+    <p id="running" role="status">The clock shows the time.</p>
+    <button id="backToTime" class="button main" disabled>Back to the time</button>
   </div>
-  <h3>Move all hands</h3>
-  <div class="pair">
-    <div><label class="field" for="deg1">Hand 1, degrees</label><input id="deg1" type="number" min="0" max="359" value="0"></div>
-    <div><label class="field" for="deg2">Hand 2, degrees</label><input id="deg2" type="number" min="0" max="359" value="180"></div>
-  </div>
-  <button id="move" class="button">Move</button>
-  <h3>Setup</h3>
-  <p class="muted">The guide that a new clock starts with.</p>
-  <button id="guide" class="button">Start the setup guide</button>
-  <h3>Arrangement in detail</h3>
-  <p class="muted">Also for rows of different length.</p>
-  <form id="detail">
-    <label class="field" for="rows">Displays per row, one number for each row</label>
-    <input id="rows" autocomplete="off" placeholder="8 8 8">
-    <label class="field" for="vertical">The rows run</label>
-    <select id="vertical"><option value="0">from left to right</option><option value="1">from top to bottom</option></select>
-    <label class="field" for="row0last">The first row is</label>
-    <select id="row0last"></select>
-    <label class="field" for="pos0last">The first display of a row is</label>
-    <select id="pos0last"></select>
-    <p class="muted" id="gridNote"></p>
-    <button class="button main">Apply</button>
-  </form>
-  <h3>Part of the grid</h3>
-  <p class="muted">A small array can show another part of a large grid. Not stored.</p>
-  <div class="pair">
-    <div><label class="field" for="viewx">From column</label><input id="viewx" type="number" min="0" max="71" value="0"></div>
-    <div><label class="field" for="viewy">From row</label><input id="viewy" type="number" min="0" max="71" value="0"></div>
-  </div>
-  <button id="view" class="button">Show</button>
+  <details name="dev">
+    <summary>Check the displays</summary>
+    <p class="muted">The diagnostic screen shows a display's address, position, lost frames and firmware version. Tap a display in the picture to switch it on or off.</p>
+    <div class="pair"><button id="diagOn" class="button">All on</button><button id="diagOff" class="button">All off</button></div>
+  </details>
+  <details name="dev">
+    <summary>Move the hands</summary>
+    <p class="muted">Wave: all hands turn. Good to spot a display that stutters. Below zero they turn backwards.</p>
+    <label class="slider" for="speed"><span>Speed</span><output id="speedOut"></output></label>
+    <input id="speed" type="range" min="-360" max="360" step="5" value="45">
+    <button id="wave" class="button">Start the wave</button>
+    <p class="muted gap">Fixed angles: to check how the displays are turned. 0° points up.</p>
+    <label class="slider" for="deg1"><span>Hand 1</span><output id="deg1Out"></output></label>
+    <input id="deg1" type="range" min="0" max="355" step="5" value="0">
+    <label class="slider" for="deg2"><span>Hand 2</span><output id="deg2Out"></output></label>
+    <input id="deg2" type="range" min="0" max="355" step="5" value="180">
+    <button id="move" class="button">Move the hands</button>
+  </details>
+  <details name="dev">
+    <summary>Test array and setup</summary>
+    <h3>Part of the grid</h3>
+    <p class="muted">A small test array shows a part of the full clock. Tap the place of its top left display. Not stored.</p>
+    <div id="part"></div>
+    <h3>Arrangement in detail</h3>
+    <form id="detail">
+      <label class="field" for="gridSize">Size</label>
+      <select id="gridSize"></select>
+      <label class="field" for="vertical">The rows run</label>
+      <select id="vertical"><option value="0">from left to right</option><option value="1">from top to bottom</option></select>
+      <label class="field" for="row0last">The first row is</label>
+      <select id="row0last"></select>
+      <label class="field" for="pos0last">The first display of a row is</label>
+      <select id="pos0last"></select>
+      <button class="button main">Apply</button>
+    </form>
+    <h3>Setup guide</h3>
+    <p class="muted">The guide that a new clock starts with.</p>
+    <button id="guide" class="button">Start the setup guide</button>
+  </details>
 </section>
   </div>
 </main>

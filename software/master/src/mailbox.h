@@ -151,8 +151,8 @@ struct Fade {
     uint8_t  level3;       // hand 3
     uint32_t startMs;      // as in Segment
     uint32_t durationMs;   // 0 = at once
-    uint32_t showStartMs;  // before that, hands 1 and 2 can become fully visible, so that a black
-    uint32_t showMs;       // dial takes part in the movement. showMs 0 = no
+    uint32_t openStartMs;  // before that, the dial can open up for the movement: hands 1 and 2 fully
+    uint32_t openMs;       // visible, hand 3 hidden. openMs 0 = no: the levels stay until startMs
 };
 
 // The whole motion, ~15 KB. A new motion starts from the current angles and

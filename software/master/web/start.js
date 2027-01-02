@@ -57,7 +57,7 @@ $("guide").onclick = startGuide;
 addEventListener("hashchange", () => { if (guiding && !["#arrange", "#wifi"].includes(location.hash)) endGuide(); });
 
 showBoxes();
-setView(stored("view") !== "flat");
+showLook();
 showPanel();
 refresh();
 loadSettings();

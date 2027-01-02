@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "choreographies.h"
 #include "mailbox.h"
 #include "transitions.h"
 
@@ -23,14 +24,15 @@ struct Values {
     uint8_t               repeatS;         // repeat period P, 1..60 s
 };
 
-// Without stored values: the 2x2 prototype. Rows horizontal, row 0 at the
-// bottom, pos 0 at the left, rotation 90 degrees, 70 %, P = 5 s.
+// Without stored values: 8 x 3 out of eight columns of 3, from the top left.
+// Rotation 0, 70 %, P = 5 s.
 extern const Values DEFAULTS;
 
 enum Result : uint8_t {
     OK = 0,
     ERR_RANGE,       // a value outside its range
-    ERR_TOO_BIG      // the grid would have more than mailbox::MAX_GRID positions
+    ERR_TOO_BIG,     // the grid would have more than mailbox::MAX_GRID positions
+    ERR_SIZE         // not one of the sizes of isSize()
 };
 
 // Loads the values from NVS, or DEFAULTS if there are none, and writes them
@@ -40,8 +42,10 @@ void begin();
 
 // Each one checks the value, stores it in NVS and writes the mailbox.
 // On an error nothing changes.
-Result setLayout(const uint8_t* rowLengths, uint8_t rowCount);   // 1..MAX_ADDR_ROWS rows of 1..MAX_GRID nodes
-Result setOrientation(const mailbox::Orientation& orientation);
+// Layout and orientation together: only both make the grid size, and that has to be
+// one of isSize(). A small test array uses the layout of a full clock: its slaves
+// take the first addresses, the others are simply missing (see setView).
+Result setLayout(const uint8_t* rowLengths, uint8_t rowCount, const mailbox::Orientation& orientation);
 Result setRotation(uint8_t rotation);
 Result setBrightness(uint8_t pct);
 Result setRepeat(uint8_t seconds);
@@ -75,7 +79,16 @@ enum DigitStyle : uint8_t {
 Result     setDigitStyle(DigitStyle style);
 DigitStyle digitStyle();
 
-// The minute change. Own NVS key, not for core 1. clock_engine reads it before
+// What runs at the minute change. Own NVS key, not for core 1. clock_engine reads
+// it before every change.
+enum Kind : uint8_t {
+    KIND_TRANSITIONS    = 0,    // default
+    KIND_CHOREOGRAPHIES = 1
+};
+Result setKind(Kind kind);
+Kind   kind();
+
+// The transitions. Own NVS key, not for core 1. clock_engine reads it before
 // every change. ERR_RANGE: nothing ticked, or a value outside its range.
 struct Transitions {
     uint8_t       ticked;       // bit n = transitions::Transition n. Several: a random one each
@@ -89,6 +102,19 @@ constexpr Transitions DEFAULT_TRANSITIONS = {(1 << transitions::COUNT) - 1, 8,
                                              {40, 40, mailbox::ENDING_SMOOTH, 10}};
 Result             setTransitions(const Transitions& transitions);
 const Transitions& transitions();
+
+// The choreographies. As above, with their own feel.
+struct Choreographies {
+    uint8_t       ticked;       // bit n = choreographies::Choreography n
+    uint8_t       durationS;    // MIN..MAX_CHOREOGRAPHY_S, for all of it
+    uint8_t       holdS;        // 0..MAX_HOLD_S of it: how long the figure stands
+    mailbox::Feel feel;         // for the turn to the time
+};
+constexpr uint8_t        MIN_CHOREOGRAPHY_S = 12, MAX_CHOREOGRAPHY_S = 40, MAX_HOLD_S = 5;
+constexpr Choreographies DEFAULT_CHOREOGRAPHIES = {(1 << choreographies::COUNT) - 1, 20, 2,
+                                                   {40, 40, mailbox::ENDING_SMOOTH, 10}};
+Result                setChoreographies(const Choreographies& choreographies);
+const Choreographies& choreographies();
 
 // How the hands look, the same for all of them. Own NVS key, not for core 1.
 // clock_engine notices a change.
@@ -116,6 +142,10 @@ bool onGrid(mailbox::GridPos pos);
 // Returns ERR_TOO_BIG if width * height > mailbox::MAX_GRID.
 Result gridSize(const uint8_t* rowLengths, uint8_t rowCount, bool rowsVertical,
                 uint8_t* width, uint8_t* height);
+
+// The sizes a clock can have: 8 x 3 (24 nodes), 6 x 8 (48), 12 x 6 and 6 x 12
+// (72), as the ones Humans since 1982 build. Only 8 x 3 has digits (digits.h).
+bool isSize(uint8_t width, uint8_t height);
 
 // Brightness in % -> PWM duty 0..255, with gamma 2.2 as in the backlight test
 // (phase 5.1), so equal steps in % look like equal steps to the eye.

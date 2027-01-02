@@ -36,19 +36,33 @@ struct Plan {
     mailbox::Fade    fade;
 };
 
-// Plans the dial at `pos` on a grid of width x height. target: the angles of its
-// hands at the end, level12 and level3: how visible they are then.
+// How a dial looks at the end.
+struct Target {
+    float   deg[mailbox::HANDS];   // hand 3 unused: as hand 1, so it lies hidden under it
+    uint8_t level12, level3;       // as in mailbox::Fade
+    bool    same;                  // it already looks like this
+};
+
+// During a movement every dial has two hands. The third one of the old digit
+// fades out first, and the one of the new digit comes in when the movement has
+// nearly finished. Black dials take part too. Each fade takes 12 % of the time
+// from startMs to endMs, 1.5 s at most.
+mailbox::Fade fade(const Target& target, uint32_t startMs, uint32_t endMs);
+
+// Plans the dial at `pos` on a grid of width x height.
 // The movement ends exactly at startMs + durationMs. In the two waves each dial
 // has its own start and takes 60 % of the time: only the last one ends then.
-// Fading takes the last third of the dial's movement. Where all dials turn,
-// black ones first become visible during the first third.
+// A dial that stays the same in DIRECT doesn't fade either.
 Plan plan(Transition t, mailbox::GridPos pos, uint8_t width, uint8_t height,
-          const float target[mailbox::HANDS], uint8_t level12, uint8_t level3,
-          uint32_t startMs, uint32_t durationMs);
+          const Target& target, uint32_t startMs, uint32_t durationMs);
 
 // Picks one of the ticked transitions (bit n = transition n), never `last`
 // unless it is the only one. random: any number. Nothing ticked: DIRECT.
 Transition pick(uint8_t ticked, Transition last, uint32_t random);
+
+// The same for any list of `count` entries: the number of the picked bit, 0 if
+// nothing is ticked.
+uint8_t pickBit(uint8_t ticked, uint8_t count, uint8_t last, uint32_t random);
 
 // Short names for USB and the web page: direct turn oppose line right centre wave,
 // and for the ending: smooth swing bounce. nullptr or false if there is no such one.

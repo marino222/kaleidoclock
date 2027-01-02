@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "choreographies.h"
 #include "mailbox.h"
 #include "transitions.h"
 
@@ -11,7 +12,9 @@
 // Three motions:
 //   time   the digits (digits.h). Runs after power-on. Each minute change
 //          starts early and ends exactly at second 0. Between them the hands rest.
-//          transitions.h has the ways there, settings::transitions() the choice
+//          transitions.h and choreographies.h have the ways there,
+//          settings::kind() says which of the two run.
+//          A grid without digits shows a pattern instead, another one every minute
 //   wave   test pattern: shows ramps, sync and orientation in one movement
 //   move   all hands to fixed angles
 // wave and move are for tests. They run until showTime() or a restart.
@@ -35,19 +38,22 @@ const protocol::ClockInitData& look();
 void poll();
 
 // Back to the time after wave() or move(). Time unknown: the hands turn as the
-// ring that widget_engine::ring() draws. Grid not exactly digits::COLUMNS x
-// ROWS: they rest.
+// ring that widget_engine::ring() draws.
 void showTime();
 
 // True while the clock wants to show the time but doesn't know it yet. notice
 // then puts the ring on the displays.
 bool isWaiting();
 
-// Shows a transition: the hands go back one minute and come forward again with
-// it. If a minute change is running or comes too soon, they wait for it, or it
-// takes this transition. Ends a wave or a move.
-// False if the clock shows no time (see showTime).
+// Shows a transition or a choreography: the hands go back one minute and come
+// forward again with it. If a minute change is running or comes too soon, they
+// wait for it, or it takes this one. Ends a wave or a move.
+// False if the time is unknown.
 bool play(transitions::Transition t);
+bool play(choreographies::Choreography c);
+
+// What runs instead of the time: "wave", "move", or "" for the time.
+const char* test();
 
 // The node at `pos` back to the clock, e.g. after a widget. Writes its look
 // again: CLOCK_INIT also switches the mode. Its hands are already right, they

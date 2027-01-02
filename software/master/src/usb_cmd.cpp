@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <esp_log.h>
+#include "choreographies.h"
 #include "clock_engine.h"
 #include "color.h"
 #include "settings.h"
@@ -19,7 +20,7 @@ namespace usb_cmd {
 
 namespace {
 
-// Longest command: `layout` with 72 rows, "1 " each: ~150 characters.
+// Longest command: `layout` with 72 rows, "1 " each: ~170 characters.
 constexpr size_t MAX_LINE = 200;
 
 char   line[MAX_LINE + 1];
@@ -95,6 +96,7 @@ void reply(settings::Result r) {
         case settings::OK:          Serial.println("ok");               break;
         case settings::ERR_RANGE:   Serial.println("error range");      break;
         case settings::ERR_TOO_BIG: Serial.println("error too big");    break;
+        case settings::ERR_SIZE:    Serial.println("error size");       break;
     }
 }
 
@@ -102,7 +104,16 @@ void reply(settings::Result r) {
 
 const char* next() { return strtok(nullptr, " "); }
 
+// layout <h|v> <first|last> <first|last> <nodes per row> ...
 void cmdLayout() {
+    const char* direction = next();
+    mailbox::Orientation o{};
+    if (direction == nullptr || (strcmp(direction, "h") != 0 && strcmp(direction, "v") != 0) ||
+        !parseFirstLast(next(), &o.row0Last) || !parseFirstLast(next(), &o.pos0Last)) {
+        Serial.println("error syntax");
+        return;
+    }
+    o.rowsVertical = direction[0] == 'v';
     uint8_t rows[protocol::MAX_ADDR_ROWS];
     uint8_t count = 0;
     for (const char* word = next(); word != nullptr; word = next()) {
@@ -110,19 +121,7 @@ void cmdLayout() {
         if (!parseByte(word, &rows[count])) { Serial.println("error syntax"); return; }
         count++;
     }
-    reply(settings::setLayout(rows, count));   // no number at all: ERR_RANGE
-}
-
-void cmdOrient() {
-    const char* rows = next();
-    mailbox::Orientation o{};
-    if (rows == nullptr || (strcmp(rows, "h") != 0 && strcmp(rows, "v") != 0) ||
-        !parseFirstLast(next(), &o.row0Last) || !parseFirstLast(next(), &o.pos0Last)) {
-        Serial.println("error syntax");
-        return;
-    }
-    o.rowsVertical = rows[0] == 'v';
-    reply(settings::setOrientation(o));
+    reply(settings::setLayout(rows, count, o));   // no number at all: ERR_RANGE
 }
 
 void replyOk(bool ok) {
@@ -207,35 +206,73 @@ void cmdStyle() {
     else                                                         Serial.println("error syntax");
 }
 
+// The rest of the line: names of a list. One: the type of its entries.
+template <typename One>
+bool parseTicked(uint8_t* ticked, bool (*fromName)(const char*, One*)) {
+    *ticked = 0;
+    for (const char* word = next(); word != nullptr; word = next()) {
+        One one;
+        if (!fromName(word, &one)) return false;
+        *ticked |= 1 << one;
+    }
+    return true;
+}
+
+// <speed up %> <brake %> <ending> <size in degrees>
+bool parseFeel(mailbox::Feel* f) {
+    return parseByte(next(), &f->speedUp) && parseByte(next(), &f->brake) && transitions::fromName(next(), &f->ending) &&
+           parseByte(next(), &f->sizeDeg);
+}
+
 // transitions <name> <name> ...
 void cmdTransitions() {
     settings::Transitions t = settings::transitions();
-    t.ticked = 0;
-    for (const char* word = next(); word != nullptr; word = next()) {
-        transitions::Transition one;
-        if (!transitions::fromName(word, &one)) { Serial.println("error syntax"); return; }
-        t.ticked |= 1 << one;
-    }
+    if (!parseTicked<transitions::Transition>(&t.ticked, transitions::fromName)) { Serial.println("error syntax"); return; }
     reply(settings::setTransitions(t));
 }
 
-// change <seconds> <speed up %> <brake %> <ending> <size in degrees>
+// change <seconds> <feel>
 void cmdChange() {
     settings::Transitions t = settings::transitions();
-    if (!parseByte(next(), &t.durationS) || !parseByte(next(), &t.feel.speedUp) ||
-        !parseByte(next(), &t.feel.brake) || !transitions::fromName(next(), &t.feel.ending) ||
-        !parseByte(next(), &t.feel.sizeDeg)) {
+    if (!parseByte(next(), &t.durationS) || !parseFeel(&t.feel)) { Serial.println("error syntax"); return; }
+    reply(settings::setTransitions(t));
+}
+
+// choreographies <name> <name> ...
+void cmdChoreographies() {
+    settings::Choreographies c = settings::choreographies();
+    if (!parseTicked<choreographies::Choreography>(&c.ticked, choreographies::fromName)) { Serial.println("error syntax"); return; }
+    reply(settings::setChoreographies(c));
+}
+
+// dance <seconds> <seconds of pause> <feel>
+void cmdDance() {
+    settings::Choreographies c = settings::choreographies();
+    if (!parseByte(next(), &c.durationS) || !parseByte(next(), &c.holdS) || !parseFeel(&c.feel)) {
         Serial.println("error syntax");
         return;
     }
-    reply(settings::setTransitions(t));
+    reply(settings::setChoreographies(c));
 }
 
-// play <name>
+// kind transitions / kind choreographies
+void cmdKind() {
+    const char* word = next();
+    if      (word != nullptr && strcmp(word, "transitions") == 0)    reply(settings::setKind(settings::KIND_TRANSITIONS));
+    else if (word != nullptr && strcmp(word, "choreographies") == 0) reply(settings::setKind(settings::KIND_CHOREOGRAPHIES));
+    else                                                             Serial.println("error syntax");
+}
+
+// play <name of a transition or a choreography>
 void cmdPlay() {
-    transitions::Transition t;
-    if (!transitions::fromName(next(), &t)) { Serial.println("error syntax"); return; }
-    Serial.println(clock_engine::play(t) ? "ok" : "error no time");
+    const char* word = next();
+    transitions::Transition      t;
+    choreographies::Choreography c;
+    bool played;
+    if      (transitions::fromName(word, &t))    played = clock_engine::play(t);
+    else if (choreographies::fromName(word, &c)) played = clock_engine::play(c);
+    else { Serial.println("error syntax"); return; }
+    Serial.println(played ? "ok" : "error no time");
 }
 
 // look <hands> <background> <length %> <width px>
@@ -386,23 +423,24 @@ void cmdNumber(settings::Result (*set)(uint8_t)) {
 // All settings in one line, each written as the command that sets it, separated by " | ".
 void cmdInfo() {
     const settings::Values& v = settings::get();
-    Serial.print("layout");
-    for (uint8_t i = 0; i < v.rowCount; i++) {
-        Serial.print(' ');
-        Serial.print(v.rowLengths[i]);
-    }
-    Serial.printf(" | orient %s %s %s | rotation %u | brightness %u | repeat %u",
-                  v.orientation.rowsVertical ? "v" : "h",
-                  v.orientation.row0Last ? "last" : "first",
-                  v.orientation.pos0Last ? "last" : "first",
-                  v.rotation, v.brightnessPct, v.repeatS);
+    Serial.printf("layout %s %s %s", v.orientation.rowsVertical ? "v" : "h",
+                  v.orientation.row0Last ? "last" : "first", v.orientation.pos0Last ? "last" : "first");
+    for (uint8_t i = 0; i < v.rowCount; i++) Serial.printf(" %u", v.rowLengths[i]);
+    Serial.printf(" | rotation %u | brightness %u | repeat %u", v.rotation, v.brightnessPct, v.repeatS);
     Serial.printf(" | style %s", settings::digitStyle() == settings::STYLE_CLOSED ? "closed" : "mechanical");
     const settings::Transitions& t = settings::transitions();
+    Serial.printf(" | kind %s", settings::kind() == settings::KIND_CHOREOGRAPHIES ? "choreographies" : "transitions");
     Serial.print(" | transitions");
     for (uint8_t i = 0; i < transitions::COUNT; i++) {
         if (t.ticked >> i & 1) Serial.printf(" %s", transitions::name(transitions::Transition(i)));
     }
     Serial.printf(" | change %u %u %u %s %u", t.durationS, t.feel.speedUp, t.feel.brake, transitions::name(t.feel.ending), t.feel.sizeDeg);
+    const settings::Choreographies& c = settings::choreographies();
+    Serial.print(" | choreographies");
+    for (uint8_t i = 0; i < choreographies::COUNT; i++) {
+        if (c.ticked >> i & 1) Serial.printf(" %s", choreographies::name(choreographies::Choreography(i)));
+    }
+    Serial.printf(" | dance %u %u %u %u %s %u", c.durationS, c.holdS, c.feel.speedUp, c.feel.brake, transitions::name(c.feel.ending), c.feel.sizeDeg);
     char hands[7], back[7];
     color::toHex(settings::look().handColor, hands);
     color::toHex(settings::look().backColor, back);
@@ -419,7 +457,6 @@ void runLine(char* text) {
     if (updating) { Serial.println("busy"); return; }
 
     if      (strcmp(cmd, "layout") == 0)     cmdLayout();
-    else if (strcmp(cmd, "orient") == 0)     cmdOrient();
     else if (strcmp(cmd, "rotation") == 0)   cmdNumber(settings::setRotation);
     else if (strcmp(cmd, "brightness") == 0) cmdNumber(settings::setBrightness);
     else if (strcmp(cmd, "repeat") == 0)     cmdNumber(settings::setRepeat);
@@ -431,6 +468,9 @@ void runLine(char* text) {
     else if (strcmp(cmd, "style") == 0)      cmdStyle();
     else if (strcmp(cmd, "transitions") == 0) cmdTransitions();
     else if (strcmp(cmd, "change") == 0)     cmdChange();
+    else if (strcmp(cmd, "choreographies") == 0) cmdChoreographies();
+    else if (strcmp(cmd, "dance") == 0)      cmdDance();
+    else if (strcmp(cmd, "kind") == 0)       cmdKind();
     else if (strcmp(cmd, "play") == 0)       cmdPlay();
     else if (strcmp(cmd, "look") == 0)       cmdLook();
     else if (strcmp(cmd, "diag") == 0)       cmdDiag();

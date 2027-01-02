@@ -231,10 +231,11 @@ void stepHand(Hand& h, const mailbox::HandMotion& hm, float line, int64_t nowUs,
 
 void stepLevels(Levels& l, const mailbox::Fade& f, int32_t delayMs, int64_t nowUs) {
     const float p = progress(f.startMs + delayMs, f.durationMs, nowUs);
-    const float show = f.showMs > 0 ? progress(f.showStartMs + delayMs, f.showMs, nowUs) : 0;
-    const float from12 = l.from12 + (255 - l.from12) * show;
+    const float open = f.openMs > 0 ? progress(f.openStartMs + delayMs, f.openMs, nowUs) : 0;
+    const float from12 = l.from12 + (255 - l.from12) * open;
+    const float from3  = l.from3 * (1 - open);
     l.level12 = from12 + (f.level12 - from12) * p;
-    l.level3  = l.from3  + (f.level3  - l.from3)  * p;
+    l.level3  = from3  + (f.level3  - from3)  * p;
 }
 
 // What the dial at grid index `i` shows now.

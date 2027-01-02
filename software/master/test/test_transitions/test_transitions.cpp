@@ -3,6 +3,7 @@
 #include <unity.h>
 #include <math.h>
 #include <string.h>
+#include "../../src/choreographies.h"
 #include "../../src/clock_animator.h"
 #include "../../src/color.h"
 #include "../../src/digits.h"
@@ -27,26 +28,44 @@ float apart(uint16_t a, uint16_t b) {
     return d > 180 ? 360 - d : d;
 }
 
-// Plans the whole grid for a time in the closed style, as clock_engine does.
-void show(uint8_t hour, uint8_t minute, transitions::Transition t, uint32_t startMs, uint32_t ms, mailbox::Feel feel) {
+// What the dial shows at hour:minute in the closed style, as in clock_engine.
+transitions::Target target(uint8_t hour, uint8_t minute, uint8_t x, uint8_t y) {
+    const digits::Dial d = digits::at(hour, minute, x, y);
+    return {{float(d.deg1), float(d.deg2), float(d.hasThird ? d.deg3 : d.deg1)}, uint8_t(d.unused ? 0 : 255), uint8_t(d.hasThird ? 255 : 0), false};
+}
+
+constexpr uint32_t HOLD = 1000;
+
+// Plans the whole grid for a time, as clock_engine does. way: a transition, or
+// 100 + a choreography.
+void show(uint8_t hour, uint8_t minute, int way, uint32_t startMs, uint32_t ms, mailbox::Feel feel) {
     memset(&motion, 0, sizeof(motion));
     motion.feel = feel;
     memcpy(motion.lineDeg, transitions::LINE_DEG, sizeof(motion.lineDeg));
     for (uint8_t y = 0; y < H; y++) {
         for (uint8_t x = 0; x < W; x++) {
-            const digits::Dial d = digits::at(hour, minute, x, y);
-            const float deg[3] = {float(d.deg1), float(d.deg2), float(d.hasThird ? d.deg3 : d.deg1)};
-            const auto p = transitions::plan(t, {x, y}, W, H, deg, d.unused ? 0 : 255, d.hasThird ? 255 : 0, startMs, ms);
-            for (uint8_t k = 0; k < 3; k++) motion.hands[y * W + x][k].segments[0] = p.segments[k];
-            motion.fades[y * W + x] = p.fade;
-            motion.lineShift[y * W + x] = transitions::lineShift(t, {x, y});
+            transitions::Target to = target(hour, minute, x, y);
+            const transitions::Target before = target(12, 39, x, y);
+            to.same = memcmp(to.deg, before.deg, sizeof(to.deg)) == 0 && to.level12 == before.level12 && to.level3 == before.level3;
+            const uint8_t i = y * W + x;
+            if (way >= 100) {
+                const auto p = choreographies::plan(choreographies::Choreography(way - 100), {x, y}, W, H, to, startMs, ms, HOLD);
+                for (uint8_t k = 0; k < 3; k++) memcpy(motion.hands[i][k].segments, p.segments[k], sizeof(p.segments[k]));
+                motion.fades[i] = p.fade;
+                continue;
+            }
+            const auto t = transitions::Transition(way);
+            const auto p = transitions::plan(t, {x, y}, W, H, to, startMs, ms);
+            for (uint8_t k = 0; k < 3; k++) motion.hands[i][k].segments[0] = p.segments[k];
+            motion.fades[i] = p.fade;
+            motion.lineShift[i] = transitions::lineShift(t, {x, y});
         }
     }
     clock_animator::setMotion(motion, int64_t(startMs) * 1000);
 }
 
 // The clock stands at 12:39 and is about to change to 12:40.
-void begin(transitions::Transition t, mailbox::Feel feel) {
+void begin(int t, mailbox::Feel feel) {
     clock_animator::begin();
     at(0);
     show(12, 39, transitions::DIRECT, 0, 0, feel);
@@ -59,12 +78,13 @@ const mailbox::Feel FEELS[] = {{40, 40, mailbox::ENDING_SMOOTH, 10}, {0, 0, mail
                                {50, 50, mailbox::ENDING_SMOOTH, 10}, {100, 0, mailbox::ENDING_SMOOTH, 10},
                                {40, 40, mailbox::ENDING_SWING, 20}, {40, 40, mailbox::ENDING_BOUNCE, 20}};
 
-// Every transition with every feel: all dials show the new time at the end, and
-// no hand ever jumps.
+// Every transition and choreography with every feel: all dials show the new time
+// at the end, and no hand ever jumps.
 void test_all_arrive_without_a_jump() {
-    for (uint8_t t = 0; t < transitions::COUNT; t++) {
+    for (int t = 0; t < 100 + choreographies::COUNT; t++) {
+        if (t == transitions::COUNT) t = 100;
         for (const mailbox::Feel& f : FEELS) {
-            begin(transitions::Transition(t), f);
+            begin(t, f);
             at(START);
             mailbox::Shown before = shown;
             float fastest = 0;
@@ -76,7 +96,9 @@ void test_all_arrive_without_a_jump() {
                 }
                 before = shown;
             }
-            TEST_ASSERT_LESS_THAN_FLOAT(8, fastest);   // degrees per frame: at most 720 in 4.8 s, twice as fast at the top
+            // Degrees per frame: at most 720 in 4.8 s, twice as fast at the top. The
+            // choreographies turn in 4.5 of the 8 s here. In the clock they have 12 at least.
+            TEST_ASSERT_LESS_THAN_FLOAT(t < 100 ? 8 : 14, fastest);
             at(END);
             for (uint8_t i = 0; i < W * H; i++) {
                 const digits::Dial d = digits::at(12, 40, i % W, i / W);
@@ -134,23 +156,81 @@ void test_waves() {
     TEST_ASSERT_GREATER_THAN_FLOAT(5, apart(shown.nodes[W - 1].angle1DeciDeg, digits::at(12, 40, W - 1, 0).deg1 * 10));
 }
 
-// A black dial takes part: visible in the middle, black at the end. In Direct it stays black.
-void test_black_dials() {
-    uint8_t black = 255;                     // black before and after: the left dials of the 1
-    for (uint8_t i = 0; i < W * H; i++) {
-        if (digits::at(12, 39, i % W, i / W).unused && digits::at(12, 40, i % W, i / W).unused) black = i;
+// While the hands move there are two per dial. The third one and the black dials
+// of the new digit only come when the movement has nearly finished.
+void test_two_hands_while_moving() {
+    for (int t = 1; t < 100 + choreographies::COUNT; t++) {
+        if (t == transitions::COUNT) t = 100;
+        begin(t, FEELS[0]);
+        for (uint32_t ms = START + MS * 2 / 10; ms <= START + MS * 5 / 10; ms += 100) {
+            at(ms);
+            for (uint8_t i = 0; i < W * H; i++) {
+                const bool waiting = ms < START + MS * 48 / 100 && (t == transitions::LEFT_TO_RIGHT || t == transitions::FROM_CENTRE);
+                if (waiting) continue;                  // this dial may not have started yet
+                TEST_ASSERT_EQUAL(0, shown.nodes[i].level3);
+                TEST_ASSERT_EQUAL(255, shown.nodes[i].level12);
+            }
+        }
+        if (t == transitions::LEFT_TO_RIGHT || t == transitions::FROM_CENTRE) continue;
+        const bool early = t == 100 + choreographies::WAVES || t == 100 + choreographies::CIRCLE || t == 100 + choreographies::SPIRAL;
+        at(START + MS * (early ? 70 : 87) / 100);
+        for (uint8_t i = 0; i < W * H; i++) TEST_ASSERT_EQUAL(0, shown.nodes[i].level3);
     }
-    TEST_ASSERT_NOT_EQUAL(255, black);
-    begin(transitions::FULL_TURN, FEELS[0]);
+}
+
+// Direct: a dial that stays the same doesn't change at all, not even its third hand.
+void test_direct_leaves_the_same_alone() {
+    clock_animator::begin();
+    at(0);
+    show(12, 39, transitions::DIRECT, 0, 0, FEELS[0]);
     at(START);
-    TEST_ASSERT_EQUAL(0, shown.nodes[black].level12);
-    at(START + MS / 2);
-    TEST_ASSERT_EQUAL(255, shown.nodes[black].level12);
-    at(END);
-    TEST_ASSERT_EQUAL(0, shown.nodes[black].level12);
-    begin(transitions::DIRECT, FEELS[0]);
-    at(START + MS / 2);
-    TEST_ASSERT_EQUAL(0, shown.nodes[black].level12);
+    const mailbox::Shown before = shown;
+    show(12, 38, transitions::DIRECT, START, MS, FEELS[0]);   // the 3 stays, with its third hand
+    for (uint32_t ms = START; ms <= END; ms += 100) {
+        at(ms);
+        for (uint8_t i = 0; i < W * H; i++) {
+            if (i % W < 6) TEST_ASSERT_EQUAL_MEMORY(&before.nodes[i], &shown.nodes[i], sizeof(shown.nodes[i]));
+        }
+    }
+    TEST_ASSERT_EQUAL(255, shown.nodes[W + 5].level3);        // right in the middle of the 3
+}
+
+// During the pause every dial stands in the figure.
+void test_figures() {
+    for (uint8_t c = 0; c < choreographies::COUNT; c++) {
+        begin(100 + c, FEELS[0]);
+        const uint32_t go = uint32_t((MS - HOLD) * 0.35f);
+        for (uint32_t ms = START + go + 20; ms < START + go + HOLD; ms += 90) {
+            at(ms);
+            for (uint8_t i = 0; i < W * H; i++) {
+                float deg[2];
+                choreographies::figure(choreographies::Choreography(c), {uint8_t(i % W), uint8_t(i / W)}, W, H, deg);
+                TEST_ASSERT_LESS_THAN_FLOAT(0.2f, apart(shown.nodes[i].angle1DeciDeg, deg[0] * 10));
+                TEST_ASSERT_LESS_THAN_FLOAT(0.2f, apart(shown.nodes[i].angle2DeciDeg, deg[1] * 10));
+            }
+        }
+    }
+}
+
+// The figures on every size: angles in range, and the middle is where it should be.
+void test_figures_on_every_size() {
+    const uint8_t sizes[][2] = {{8, 3}, {6, 8}, {12, 6}, {6, 12}};
+    for (const auto& s : sizes) {
+        for (uint8_t c = 0; c < choreographies::COUNT; c++) {
+            for (uint8_t y = 0; y < s[1]; y++) {
+                for (uint8_t x = 0; x < s[0]; x++) {
+                    float deg[2];
+                    choreographies::figure(choreographies::Choreography(c), {x, y}, s[0], s[1], deg);
+                    for (float d : deg) { TEST_ASSERT_TRUE(d >= 0); TEST_ASSERT_TRUE(d < 360); }
+                }
+            }
+        }
+        float deg[2];
+        choreographies::figure(choreographies::SPIRAL, {0, 0}, s[0], s[1], deg);                              // top left: to the lower right
+        TEST_ASSERT_TRUE(deg[0] > 90 && deg[0] < 180);
+        choreographies::figure(choreographies::SPIRAL, {uint8_t(s[0] - 1), uint8_t(s[1] - 1)}, s[0], s[1], deg);   // and back
+        TEST_ASSERT_TRUE(deg[0] > 270 && deg[0] < 360);
+    }
 }
 
 // The endings, in every transition: each hand goes past its target, or back from
@@ -247,7 +327,10 @@ int main() {
     RUN_TEST(test_who_moves);
     RUN_TEST(test_line_up);
     RUN_TEST(test_waves);
-    RUN_TEST(test_black_dials);
+    RUN_TEST(test_two_hands_while_moving);
+    RUN_TEST(test_direct_leaves_the_same_alone);
+    RUN_TEST(test_figures);
+    RUN_TEST(test_figures_on_every_size);
     RUN_TEST(test_endings);
     RUN_TEST(test_small_ways);
     RUN_TEST(test_wave_field);

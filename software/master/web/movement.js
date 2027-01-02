@@ -1,5 +1,6 @@
-// The "Movement" panel: how the hands move (createFeel) and which transitions
-// the clock picks from (createTiles). Motion moves the hands like the firmware.
+// The "Movement" panel: how the hands move (createFeel) and which movements the
+// clock picks from (createTiles). Both exist twice, for the transitions and for
+// the choreographies. Motion moves the hands like the firmware.
 const [createFeel, createTiles, Motion] = (() => {
 
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -43,6 +44,42 @@ function plan(name, x, y, durationMs) {
   return { start, ms, lines: name === "line" || name === "wave",
            turns: name === "direct" ? 0 : name === "wave" ? 2 : 1,
            direction: k => name === "direct" ? 0 : name === "oppose" && k === 1 ? -1 : 1 };
+}
+
+// choreographies.cpp: figure(), turnOf(), plan(). x and y on the 8 x 3 dials.
+const DANCES = ["waves", "circle", "spiral", "loom", "star"];
+const GO_SHARE = 0.35;
+
+function figure(name, x, y) {
+  const middle = Math.atan2(3.5 - x, y - 1) * 180 / Math.PI;       // 0 = up, clockwise
+  if (name === "waves") return [0, 180];
+  if (name === "circle") { const away = 70 + 15 * waveOrder("centre", x, y); return [wrap(middle - away), wrap(middle + away)]; }
+  if (name === "spiral") return [wrap(middle), wrap(middle)];
+  if (name === "loom") return [90, y % 2 ? 90 : 270];
+  const deg = x % 2 ? (y === 1 ? 315 : 225) : (y === 1 ? 45 : 135);
+  return [deg, deg];
+}
+
+// The turn to the time: its share of spread, this dial's place in the order, the
+// direction of hand 1 and hand 2, extra turns.
+function turnOf(name, x, y) {
+  if (name === "waves") return [.25, x / 7, 1, 1, 1];
+  if (name === "circle") return [.12, waveOrder("centre", x, y), 1, -1, 1];
+  if (name === "spiral") return [.12, waveOrder("centre", x, y), 1, 1, 1];
+  if (name === "loom") return y === 2 ? [0, 0, 1, -1, 1] : [0, 0, -1, 1, 1];
+  return x % 2 ? [0, 0, -1, 1, 2] : [0, 0, 1, -1, 2];
+}
+
+// One dial at `now` ms, on its way from the angles `from` to `to`.
+function dance(name, feel, x, y, from, to, now, durationMs, holdMs) {
+  const goMs = Math.floor((durationMs - holdMs) * GO_SHARE), turnMs = durationMs - holdMs - goMs;
+  const [spread, order, ...way] = turnOf(name, x, y), turns = way[2];
+  const late = Math.floor(turnMs * spread * order), own = Math.min(Math.floor(turnMs * (1 - spread)), turnMs - late);
+  const ms = now - goMs - holdMs - late;
+  return figure(name, x, y).map((deg, k) => {
+    if (ms < 0) return wrap(from[k] + travelFor(0, 0, from[k], deg) * easeInOut(Math.min(1, now / goMs)));
+    return wrap(withFeel(feel, false, 0, travelFor(way[k], turns, deg, to[k]), 0, deg, to[k], ms, own));
+  });
 }
 
 // clock_animator.cpp: curves and endings
@@ -110,10 +147,12 @@ function withFeel(feel, lines, turn, travel, line, from, to, ms, total) {
 }
 
 // The 24 dials at x01 (0..1) of the change from fromTime to toTime ("10:42").
-// feel: {speedup, brake, ending, size}. Returns [deg of hand 1, of hand 2].
-function angles(name, feel, fromTime, toTime, x01, durationMs) {
+// feel: {speedup, brake, ending, size}. holdMs: the pause of a choreography.
+// Returns [deg of hand 1, of hand 2].
+function angles(name, feel, fromTime, toTime, x01, durationMs, holdMs) {
   const from = digits(fromTime), to = digits(toTime), now = x01 * durationMs;
   return from.map((dial, i) => {
+    if (DANCES.includes(name)) return dance(name, feel, i % 8, i >> 3, dial, to[i], now, durationMs, holdMs);
     const x = i % 8, y = i >> 3, p = plan(name, x, y, durationMs), ms = now - p.start;
     return dial.map((deg, k) => {
       if (ms < 0) return deg;
@@ -125,15 +164,23 @@ function angles(name, feel, fromTime, toTime, x01, durationMs) {
   });
 }
 
-const motion = { digits, waveOrder, lineShift, plan, feelWay, endingMs, endingAt, angles };
+const motion = { digits, figure, waveOrder, lineShift, plan, feelWay, endingMs, endingAt, angles };
 
 // --- How the hands move ---
 
-const STYLES = [
+// The two kinds of movement: finished styles, the limits of the duration, and how
+// long the hands turn to the time, in ms. The curve is for that part.
+const KINDS = {
+transitions: { min: 3, max: 20, turnMs: v => v.duration * 1000, styles: [
   ["Calm",    { duration: 14, speedup: 50, brake: 50, ending: "smooth" }],
   ["Even",    { duration: 8,  speedup: 10, brake: 10, ending: "smooth" }],
   ["Brisk",   { duration: 4,  speedup: 20, brake: 40, ending: "swing",  size: 6 }],
-  ["Playful", { duration: 6,  speedup: 60, brake: 0,  ending: "bounce", size: 12 }]];
+  ["Playful", { duration: 6,  speedup: 60, brake: 0,  ending: "bounce", size: 12 }]] },
+choreographies: { min: 12, max: 40, turnMs: v => (v.duration - v.hold) * 1000 * (1 - GO_SHARE), styles: [
+  ["Calm",    { duration: 30, hold: 3, speedup: 50, brake: 50, ending: "smooth" }],
+  ["Even",    { duration: 20, hold: 2, speedup: 10, brake: 10, ending: "smooth" }],
+  ["Brisk",   { duration: 14, hold: 1, speedup: 20, brake: 40, ending: "swing",  size: 6 }],
+  ["Playful", { duration: 16, hold: 1, speedup: 60, brake: 0,  ending: "bounce", size: 12 }]] } };
 const ENDINGS = [["smooth", "Smooth"], ["swing", "Swing past"], ["bounce", "Bounce"]];
 const TURN = 360;        // the diagram shows a hand that turns once
 const STEP = 5;          // percent
@@ -158,9 +205,9 @@ function choice(label, options, pick) {
   return { box, mark: value => options.forEach((o, i) => box.children[i].setAttribute("aria-checked", o[0] === value)) };
 }
 
-// The speed of a hand at `ms`, in degrees per second. Below 0: backwards.
-function speed(v, ms) {
-  const total = v.duration * 1000, wayMs = total - endingMs(v, total);
+// The speed of a hand at `ms` of `total`, in degrees per second. Below 0: backwards.
+function speed(v, total, ms) {
+  const wayMs = total - endingMs(v, total);
   const size = endingSize(v, TURN);
   if (ms >= wayMs) {
     const span = total - wayMs;
@@ -174,8 +221,10 @@ function speed(v, ms) {
   return top * x * x * (3 - 2 * x);
 }
 
-function createFeel(root, onChange) {
-  const v = { duration: 8, speedup: 10, brake: 10, ending: "smooth", size: 6 };
+// kind: a key of KINDS.
+function createFeel(root, kind, onChange) {
+  const { min, max, turnMs, styles: STYLES } = KINDS[kind], dances = kind === "choreographies";
+  const v = { duration: dances ? 20 : 8, hold: 2, speedup: 10, brake: 10, ending: "smooth", size: 6 };
   let mine = {}, before = null;   // changed here, and not yet reported
   let held = false;               // a finger or mouse is on a control
   let later = {};                 // what set() brought meanwhile
@@ -201,11 +250,11 @@ function createFeel(root, onChange) {
   const end = element("span", {});
   const chart = element("div", { class: "mv-chart" },
     element("div", { class: "mv-words" }, upText, brakeText), plot,
-    element("div", { class: "mv-words" }, element("span", {}, "0 s"), element("span", {}, "speed over time"), end));
+    element("div", { class: "mv-words" }, element("span", {}, "0 s"), element("span", {}, dances ? "the turn to the time" : "speed over time"), end));
 
   function slider(key, title, min, max, unit) {
     const out = element("output", {});
-    const input = element("input", { type: "range", id: "mv-" + key, min, max });
+    const input = element("input", { type: "range", id: `mv-${kind}-${key}`, min, max });
     const box = element("div", {}, element("label", { class: "slider", for: input.id }, element("span", {}, title), out), input);
     input.oninput = () => change({ [key]: +input.value });
     input.onchange = commit;
@@ -217,11 +266,12 @@ function createFeel(root, onChange) {
       out.textContent = v[key] + unit;
     } };
   }
-  const duration = slider("duration", "Duration", 3, 20, " s");
+  const duration = slider("duration", "Duration", min, max, " s");
+  const hold = slider("hold", "Pause on the figure", 0, 5, " s");
   const size = slider("size", "How far", 3, 20, "°");
 
   root.classList.add("mv-feel");
-  root.replaceChildren(styles.box, chart, duration.box,
+  root.replaceChildren(styles.box, chart, duration.box, ...(dances ? [hold.box] : []),
                        element("span", { class: "field" }, "Ending"), endings.box, size.box);
 
   function change(values) {
@@ -241,21 +291,21 @@ function createFeel(root, onChange) {
     if (Object.keys(changed).length) onChange(changed);
   }
 
-  const wayMs = () => v.duration * 1000 - endingMs(v, v.duration * 1000);
-  const left = ms => ms / (v.duration * 10);                          // percent of the width
+  const wayMs = () => turnMs(v) - endingMs(v, turnMs(v));
+  const left = ms => ms / turnMs(v) * 100;                            // percent of the width
   const top = s => (high - s) / (high - low) * 100;                   // percent of the height
   const place = (e, ms, s) => { e.style.left = left(ms) + "%"; e.style.top = top(s) + "%"; };
 
   function paint() {
-    const total = v.duration * 1000, way = wayMs(), up = v.speedup / 100, down = brakeShare(v);
+    const total = turnMs(v), way = wayMs(), up = v.speedup / 100, down = brakeShare(v);
     // Sampled: the corners of the way exactly, then the ending densely.
     const times = [];
     for (let i = 0; i <= 20; i++) times.push(way * up * i / 20, way * (up + (1 - up - down) * i / 20), way * (1 - down + down * i / 20));
     times[times.length - 1] = way - 0.01;
     if (total > way) for (let i = 0; i <= 120; i++) times.push(way + (total - way) * i / 120);
-    const points = times.sort((a, b) => a - b).map(ms => [ms, speed(v, Math.min(ms, total - 0.01))]);
+    const points = times.sort((a, b) => a - b).map(ms => [ms, speed(v, total, Math.min(ms, total - 0.01))]);
     points.push([total, 0]);
-    const plateau = speed(v, way * (up + 1 - down) / 2);
+    const plateau = speed(v, total, way * (up + 1 - down) / 2);
     low = Math.min(-0.12 * plateau, ...points.map(p => p[1] * 1.08));
     high = Math.max(plateau * 1.22, ...points.map(p => p[1] * 1.08));
     const d = points.map(([ms, s]) => `${(left(ms) * 10).toFixed(1)} ${(top(s) * 10).toFixed(1)}`).join("L");
@@ -276,11 +326,12 @@ function createFeel(root, onChange) {
     handles.brake.hidden = v.ending === "bounce";
     upText.textContent = `speeds up ${seconds(way * up / 1000)}`;
     brakeText.textContent = v.ending === "bounce" ? "no braking" : `brakes ${seconds(way * down / 1000)}`;
-    end.textContent = seconds(v.duration);
+    end.textContent = seconds(total / 1000);
     styles.mark(STYLES.find(([, s]) => Object.keys(s).every(
       key => (key === "size" && s.ending === "smooth") || s[key] === v[key]))?.[0]);
     endings.mark(v.ending);
     duration.show();
+    hold.show();
     size.show();
     size.box.hidden = v.ending === "smooth";
   }
@@ -315,7 +366,7 @@ function createFeel(root, onChange) {
         drag.key = e.clientX < drag.x ? "speedup" : "brake";
       }
       const box = plot.getBoundingClientRect();
-      const percent = (e.clientX - drag.off - box.x) / box.width * v.duration * 1e5 / wayMs();
+      const percent = (e.clientX - drag.off - box.x) / box.width * turnMs(v) * 100 / wayMs();
       moveTo(drag.key, drag.key === "speedup" ? percent : 100 - percent);
     };
     h.onpointerup = h.onpointercancel = h.onlostpointercapture = e => {
@@ -343,13 +394,14 @@ function createFeel(root, onChange) {
       paint();
     },
     get: () => ({ ...v }),
-    run(ms) {
+    // The dot follows a movement that starts now.
+    run() {
       cancelAnimationFrame(frame);
-      const from = performance.now();
+      const from = performance.now(), total = turnMs(v), before = v.duration * 1000 - total;
       const move = now => {
-        const p = clamp((now - from) / ms, 0, 1), at = p * v.duration * 1000;
-        dot.hidden = p >= 1;
-        place(dot, at, speed(v, Math.min(at, v.duration * 1000 - 0.01)));
+        const at = now - from - before, p = at / total;
+        dot.hidden = p < 0 || p >= 1;
+        if (!dot.hidden) place(dot, at, speed(v, total, Math.min(at, total - 0.01)));
         if (p < 1) frame = requestAnimationFrame(move);
       };
       move(from);
@@ -357,11 +409,12 @@ function createFeel(root, onChange) {
   };
 }
 
-// --- Which transitions: a moving picture of each ---
+// --- Which ones: a moving picture of each ---
 
-const TILES = [["direct", "Direct"], ["turn", "Full turn"], ["oppose", "Opposing"], ["line", "Line up"],
-               ["right", "Left to right"], ["centre", "From the centre"], ["wave", "Wave field"]];
-const MOVE_MS = 3500, REST_MS = 1200;
+const TILES = { transitions: [["direct", "Direct"], ["turn", "Full turn"], ["oppose", "Opposing"], ["line", "Line up"],
+               ["right", "Left to right"], ["centre", "From the centre"], ["wave", "Wave field"]],
+choreographies: [["waves", "Waves"], ["circle", "Circle"], ["spiral", "Spiral"], ["loom", "Loom"], ["star", "Star"]] };
+const REST_MS = 1200, HOLD_MS = 900;
 const FIRST = 10 * 60 + 42;     // the picture starts at 10:42
 const clockTime = m => `${Math.floor(m / 60) % 24}:${m % 60}`;
 
@@ -404,11 +457,12 @@ function draw(canvas, dials) {
   g.stroke();
 }
 
-function createTiles(root, { onToggle, onPlay }) {
+function createTiles(root, kind, { onToggle, onPlay }) {
+  const MOVE_MS = kind === "choreographies" ? 9000 : 3500;
   let feel = { speedup: 10, brake: 10, ending: "smooth", size: 6 };
   let on = false, frame = 0, drawn = 0, epoch = performance.now();
 
-  const tiles = TILES.map(([name, title]) => {
+  const tiles = TILES[kind].map(([name, title]) => {
     const canvas = element("canvas", { "aria-hidden": "true" });
     const pick = element("button", { type: "button", class: "mv-pick", "aria-pressed": "true" },
                          canvas, element("span", {}, title));
@@ -438,16 +492,16 @@ function createTiles(root, { onToggle, onPlay }) {
   root.replaceChildren(...tiles.map(t => t.box));
 
   function picture(tile, now) {
-    let minute = FIRST, x = .5;                   // the still picture
+    let minute = FIRST, x = kind === "choreographies" ? .38 : .5;    // the still picture: a figure, or halfway
     if (!calm()) {
       const t = now - epoch;
       minute += Math.floor(t / (MOVE_MS + REST_MS));
       x = Math.min(1, t % (MOVE_MS + REST_MS) / MOVE_MS);
     } else if (tile.played) {
       x = (now - tile.played) / MOVE_MS;
-      if (x >= 1) { tile.played = 0; x = .5; }
+      if (x >= 1) { tile.played = 0; x = .38; }
     }
-    draw(tile.canvas, angles(tile.name, feel, clockTime(minute), clockTime(minute + 1), clamp(x, 0, 1), MOVE_MS));
+    draw(tile.canvas, angles(tile.name, feel, clockTime(minute), clockTime(minute + 1), clamp(x, 0, 1), MOVE_MS, HOLD_MS));
   }
 
   const running = () => on && !document.hidden && tiles.some(t => t.seen && (!calm() || t.played));

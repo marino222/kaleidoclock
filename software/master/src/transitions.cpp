@@ -11,6 +11,9 @@ namespace {
 // between the first and the last one.
 constexpr float WAVE_MOVE = 0.6f;
 
+// fade()
+constexpr float FADE_SHARE = 0.12f, MAX_FADE_MS = 1500;
+
 // When a dial starts within a wave, 0 = first, 1 = last.
 float waveOrder(Transition t, mailbox::GridPos pos, uint8_t width, uint8_t height) {
     if (t == LEFT_TO_RIGHT) return width > 1 ? float(pos.x) / (width - 1) : 0;
@@ -32,9 +35,13 @@ int16_t lineShift(Transition t, mailbox::GridPos pos) {
     return t == WAVE_FIELD ? (pos.x * SHIFT_X + pos.y * SHIFT_Y) % 360 : 0;
 }
 
+mailbox::Fade fade(const Target& target, uint32_t startMs, uint32_t endMs) {
+    const uint32_t part = uint32_t(fminf((endMs - startMs) * FADE_SHARE, MAX_FADE_MS));
+    return {target.level12, target.level3, endMs - part, part, startMs, part};
+}
+
 Plan plan(Transition t, mailbox::GridPos pos, uint8_t width, uint8_t height,
-          const float target[mailbox::HANDS], uint8_t level12, uint8_t level3,
-          uint32_t startMs, uint32_t durationMs) {
+          const Target& target, uint32_t startMs, uint32_t durationMs) {
     if (t == LEFT_TO_RIGHT || t == FROM_CENTRE) {
         const uint32_t endMs = startMs + durationMs;
         const uint32_t ownMs = uint32_t(durationMs * WAVE_MOVE);
@@ -48,7 +55,7 @@ Plan plan(Transition t, mailbox::GridPos pos, uint8_t width, uint8_t height,
         mailbox::Segment& s = p.segments[k];
         s.kind       = t == LINE_UP || t == WAVE_FIELD ? mailbox::SEGMENT_LINE_UP : mailbox::SEGMENT_TO_ANGLE;
         s.curve      = mailbox::CURVE_FEEL;
-        s.value      = target[k];
+        s.value      = target.deg[k];
         s.startMs    = startMs;
         s.durationMs = durationMs;
         if (t == DIRECT) continue;                        // DIRECTION_SHORTEST, no extra turn
@@ -56,22 +63,26 @@ Plan plan(Transition t, mailbox::GridPos pos, uint8_t width, uint8_t height,
         s.direction  = (t == OPPOSING && k == 1) ? mailbox::DIRECTION_CCW : mailbox::DIRECTION_CW;
     }
 
-    const uint32_t third = durationMs / 3;
-    p.fade = {level12, level3, startMs + durationMs - third, third, startMs, t == DIRECT ? 0 : third};
+    p.fade = fade(target, startMs, startMs + durationMs);
+    if (t == DIRECT && target.same) p.fade.openMs = 0;    // nothing moves: nothing blinks
     return p;
 }
 
-Transition pick(uint8_t ticked, Transition last, uint32_t random) {
-    ticked &= (1 << COUNT) - 1;
-    if (ticked & ~(1 << last)) ticked &= ~(1 << last);    // others are ticked: not the same again
-    uint8_t count = 0;
-    for (uint8_t t = 0; t < COUNT; t++) count += (ticked >> t) & 1;
-    if (count == 0) return DIRECT;
-    uint8_t n = random % count;
-    for (uint8_t t = 0; t < COUNT; t++) {
-        if (((ticked >> t) & 1) && n-- == 0) return Transition(t);
+uint8_t pickBit(uint8_t ticked, uint8_t count, uint8_t last, uint32_t random) {
+    ticked &= (1 << count) - 1;
+    if (last < count && (ticked & ~(1 << last))) ticked &= ~(1 << last);   // others are ticked: not the same again
+    uint8_t chosen = 0;
+    for (uint8_t i = 0; i < count; i++) chosen += (ticked >> i) & 1;
+    if (chosen == 0) return 0;
+    uint8_t n = random % chosen;
+    for (uint8_t i = 0; i < count; i++) {
+        if (((ticked >> i) & 1) && n-- == 0) return i;
     }
-    return DIRECT;
+    return 0;
+}
+
+Transition pick(uint8_t ticked, Transition last, uint32_t random) {
+    return Transition(pickBit(ticked, COUNT, last, random));
 }
 
 const char* name(Transition t)      { return t < COUNT ? NAMES[t] : nullptr; }
