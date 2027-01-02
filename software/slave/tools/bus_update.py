@@ -93,7 +93,7 @@ def main():
         if line.startswith("error") or line == "busy":
             fail(line)
         if line == "done":
-            print("\nDone. Check the wall: '...' with the new version, or 'failed'.")
+            print("\nDone. Check the wall: the clock again, or 'failed'.")
             return
     fail(f"no 'done' within {TOTAL_TIMEOUT_S} s")
 

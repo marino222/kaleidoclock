@@ -56,6 +56,7 @@ constexpr int ROW_POS_Y     =  -6;
 constexpr int LOST_Y        =  20;
 constexpr int SKIPPED_Y     =  40;
 constexpr int VERSION_Y     =  66;   // diagnostic and waiting screen
+constexpr int DOT_RADIUS    =   4;   // start and waiting screen
 constexpr int COUNTER_WIDTH = 150;   // px. Pads the line with background, so a shorter number
                                      // overwrites a longer one without clearing the screen
 
@@ -96,6 +97,11 @@ void drawVersionError(uint8_t received) {
     drawTextScreen(lines, 2, TFT_WHITE, TFT_RED);   // red screen: see software/README.md
 }
 
+void drawDot() {
+    screen->fillScreen(TFT_BLACK);
+    screen->fillSmoothCircle(screen->width() / 2, screen->height() / 2, DOT_RADIUS, TFT_DARKGREY);
+}
+
 void drawNoAddress() {
     const char* lines[] = {"No address"};
     drawTextScreen(lines, 1, TFT_RED, TFT_BLACK);
@@ -131,8 +137,7 @@ void updateCounters(uint32_t lost, uint32_t skipped) {
 }
 
 void drawWaiting() {
-    const char* lines[] = {"..."};
-    drawTextScreen(lines, 1, TFT_WHITE, TFT_BLACK);
+    drawDot();
     drawVersion(VERSION_Y);
 }
 

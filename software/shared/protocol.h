@@ -165,7 +165,9 @@ static_assert(sizeof(ClockInitData) == 10, "ClockInitData must be 10 bytes");
 enum ElementType : uint8_t {
     ELEMENT_NONE = 0,       // empty slot, draws nothing
     ELEMENT_TEXT = 1,       // params: [0] TextFont, [1] TextAlign. Content: UTF-8 text
-    ELEMENT_BAR  = 2        // params: [0] width, [1] height, in pixels. Content: see below
+    ELEMENT_BAR  = 2,       // params: [0] width, [1] height, in pixels. Content: see below
+    ELEMENT_RING = 3,       // params: [0] radius, [1] thickness, in pixels. No content: see below
+    ELEMENT_QR   = 4        // params: [0] pixels per module, [1] elements with more content. See below
 };
 
 // Fonts for ELEMENT_TEXT, by size. The slave maps each one to a font it has,
@@ -193,6 +195,18 @@ enum TextAlign : uint8_t {
 // centre. Content: 1 byte, 0..100 percent. Larger values count as 100.
 // Smaller than MIN_BAR_SIZE in one direction: draws nothing.
 constexpr uint8_t MIN_BAR_SIZE = 6;     // frame 1 px, gap 1 px, at least 2 px to fill
+
+// Ring: an arc around (x, y), clockwise from the node's angle 2 to its angle 1
+// in CLOCK_UPDATE. So it turns with the hands, 60 times per second, in step on
+// all nodes and without a frame of its own. Radius: to the outer edge. It needs
+// no WIDGET_UPDATE. Equal angles: a round dot.
+
+// QR code: (x, y) is its centre, `color` the dark modules. The light ones and
+// the margin are the widget's bgColor, so that has to be light. Content: the
+// text, error correction level L. Longer than MAX_WIDGET_DATA: the next
+// params[1] elements hold the rest. They have the type ELEMENT_NONE and draw
+// nothing. The slave draws nothing if the code would not fit on the display.
+constexpr size_t MAX_QR_TEXT = 2 * MAX_WIDGET_DATA;
 
 // One element of a widget. The same 10 bytes for every type.
 struct WidgetElement {

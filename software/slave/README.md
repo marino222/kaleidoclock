@@ -70,9 +70,13 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `update` | Firmware update: chunks → file in LittleFS, CRC32, install via the OTA bootloader | 0 |
 | `mailbox` | Hand-over between the cores, holds the current state | both |
 | `renderer` | Decides what is on screen and calls the matching view. Owns the display and the frame buffer, and lends both to the views | 1 |
-| `status_view` | Draws the text screens: update, version error, no address, diagnostics, waiting | 1 |
+| `status_view` | Draws the status screens: update, version error, start dot, no address, diagnostics, waiting | 1 |
+| `start_screen` | Times the 5 s before a node that is not ready says so | 1 |
 | `clock_face` | Draws the clock hands: two, and a third that closes a digit. Fades them | 1 |
-| `widget_view` | Draws a widget: the elements from `WIDGET_INIT`, their content from `WIDGET_UPDATE`. Two kinds so far: text (`ELEMENT_TEXT`) and bar (`ELEMENT_BAR`) | 1 |
+| `widget_view` | Draws a widget: the elements from `WIDGET_INIT`, their content from `WIDGET_UPDATE`. Four kinds: text (`ELEMENT_TEXT`), bar (`ELEMENT_BAR`), ring (`ELEMENT_RING`) and QR code (`ELEMENT_QR`) | 1 |
+| `ring` | Pixels of the ring, and the boxes that change when it turns | 1 |
+| `qr` | Text and place of a QR code. The encoder is the one in LovyanGFX | 1 |
+| `box.h` | A rectangle on the screen, for `widget_view` and `ring` | 1 |
 | `backlight` | PWM on GPIO21, brightness from `CMD_DISPLAY` | 1 |
 | `diagnostics` | Counters `lost` and `skipped` for the diagnostic screen. Written on core 0, read on core 1 | 0 |
 
@@ -90,6 +94,17 @@ From a byte on the bus to a pixel on the screen:
 
 If no new data arrives, the screen keeps the last state.
 
+**Start screen:**
+
+| State | First 5 s | Later |
+| --- | --- | --- |
+| No address | small grey dot | "No address" in red |
+| Waiting for the master | small grey dot | dot and firmware version |
+
+The 5 s start at boot, or when the address is lost.
+
+**A ring turns with the clock angles** of `CLOCK_UPDATE`. A full screen push is too slow for that, so only the two strips at its ends are redrawn.
+
 **A widget is a list of elements**, for example a text at a position. The slave draws them without knowing what they mean. The master composes the widgets.
 
 **The diagnostic screen** shows the address, the firmware version and two counters. They tell where a stutter comes from: `lost` counts frames that never arrived (the bus), `skipped` counts angles that were never drawn (the node).
@@ -102,7 +117,7 @@ All nodes run the same firmware, and none of them has an address switch. Each no
 
 The master tells the first node "you are row 0, position 0" and how long every row is. The node takes this address and passes the next one on to its neighbour. The first node of a row also passes the start of the next row on. So every node learns its place from the node before it.
 
-The messages are repeated every 100 ms, so the boot order does not matter. A node without a valid address shows "No address" and tells the nodes behind it.
+The messages are repeated every 100 ms, so the boot order does not matter. A node without a valid address tells the nodes behind it, and after 5 s shows "No address".
 
 Example: the 2×2 as two rows of two.
 
@@ -142,9 +157,9 @@ The node never answers, its screen is the only feedback. It shows a progress bar
 
 The details are in [`update.h`](src/update.h).
 
-**Flash layout** (2 MB): OTA bootloader, ~1 MB firmware, 1 MB LittleFS for the image. The image is the gzip of `firmware.bin`, today ~126 KB.
+**Flash layout** (2 MB): OTA bootloader, ~1 MB firmware, 1 MB LittleFS for the image. The image is the gzip of `firmware.bin`, today ~128 KB.
 
-**Version:** the build time, e.g. `2026-12-01 21:49`, from `tools/build_stamp.py`. Shown on "..." and the diagnostic screen. After an update, the master waits ~10 s before normal frames, so the result stays on the array: "..." with the new version, or "failed".
+**Version:** the build time, e.g. `2026-12-01 21:49`, from `tools/build_stamp.py`. Shown on the waiting and the diagnostic screen. After an update, the master waits ~10 s before normal frames, so the result stays on the array: the dot, after 5 s with the new version, or "failed".
 
 ## Build and flash
 

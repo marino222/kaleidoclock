@@ -15,6 +15,10 @@
 // mailbox lock, or the display would come up on the 48 MHz USB clock.
 static volatile bool coreZeroReady = false;
 
+// arduino-pico: 8 KB of its own for core 1, not half of a shared 4 KB. The QR
+// encoder needs more than a kilobyte on top of the drawing functions.
+bool core1_separate_stack = true;
+
 // ---- Core 0: RS485, ADDR chain, firmware update ----
 
 void setup() {

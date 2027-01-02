@@ -7,6 +7,7 @@
 #include "backlight.h"      // backlight::set()
 #include "diagnostics.h"    // diagnostics::lost(), skipped()
 #include "status_view.h"    // status_view::draw...()
+#include "start_screen.h"   // start_screen::isLate()
 #include "clock_face.h"     // clock_face::configure(), forceFullRedraw(), draw()
 #include "widget_view.h"    // widget_view::configure(), forceFullRedraw(), draw()
 
@@ -18,11 +19,12 @@ namespace {
 enum Screen : uint8_t {
     SCREEN_UPDATE,        // 0: firmware update
     SCREEN_VERSION,       // 1: "Protocol vX, expected vY"
+    SCREEN_DOT,           // 2 and 5, the first 5 s: a dot, nothing to read
     SCREEN_NO_ADDRESS,    // 2: "No address"
     SCREEN_DIAGNOSTICS,   // 3: node, row, pos, counters
     SCREEN_CLOCK,         // 4: clock hands
     SCREEN_WIDGET,        // 4: widget
-    SCREEN_WAITING,       // 5: "..."
+    SCREEN_WAITING,       // 5: dot and firmware version
     SCREEN_NONE           // nothing drawn yet, so the first draw() always draws
 };
 
@@ -32,6 +34,7 @@ LGFX            display;                 // owned here, lent to the views
 LGFX_Sprite     frame;                   // full-screen buffer, lent to clock_face and widget_view
 mailbox::State  state;                   // our copy of the mailbox, filled by take()
 Screen          shown = SCREEN_NONE;     // what is on the glass right now
+start_screen::Timer startTimer;          // how long the node has not been ready
 
 uint32_t shownLost        = 0;           // counter values on the glass, so an
 uint32_t shownSkipped     = 0;           // unchanged value is not redrawn
@@ -41,14 +44,15 @@ uint32_t lastCounterCheck = 0;           // millis() of the last check
 mailbox::UpdateState shownUpdate = mailbox::UPDATE_IDLE;
 
 // The priority table: the first condition that is true wins.
-Screen pickScreen(const mailbox::State& s) {
+// late: not ready for more than 5 s (start_screen.h).
+Screen pickScreen(const mailbox::State& s, bool late) {
     if (s.update.state != mailbox::UPDATE_IDLE)       return SCREEN_UPDATE;
     if (s.badVersion != 0)                            return SCREEN_VERSION;
-    if (!s.address.valid)                             return SCREEN_NO_ADDRESS;
+    if (!s.address.valid)                             return late ? SCREEN_NO_ADDRESS : SCREEN_DOT;
     if (s.diagMode == protocol::DIAG_SHOW_ADDRESS)    return SCREEN_DIAGNOSTICS;
     if (s.mode == mailbox::MODE_CLOCK && s.haveAngles) return SCREEN_CLOCK;
     if (s.mode == mailbox::MODE_WIDGET)               return SCREEN_WIDGET;
-    return SCREEN_WAITING;
+    return late ? SCREEN_WAITING : SCREEN_DOT;
 }
 
 // Draws the diagnostic screen in full and remembers the counters on it.
@@ -81,6 +85,7 @@ void enter(Screen screen) {
             shownUpdate = state.update.state;
             break;
         case SCREEN_VERSION:     status_view::drawVersionError(state.badVersion); break;
+        case SCREEN_DOT:         status_view::drawDot();                          break;
         case SCREEN_NO_ADDRESS:  status_view::drawNoAddress();                    break;
         case SCREEN_DIAGNOSTICS: drawDiagnostics();                               break;
         case SCREEN_CLOCK:
@@ -89,7 +94,7 @@ void enter(Screen screen) {
             break;
         case SCREEN_WIDGET:
             widget_view::forceFullRedraw();      // the glass shows another screen: send all of it
-            widget_view::draw(state.content, 0xFF);
+            widget_view::draw(state.content, 0xFF, state.angles);
             break;
         default:                 status_view::drawWaiting();                      break;
     }
@@ -120,13 +125,14 @@ void update(Screen screen, uint16_t changed) {
             break;
         case SCREEN_WIDGET:
             // A new init has set a full redraw in configure(). Otherwise only
-            // the elements whose content changed.
-            if (changed & (mailbox::CHANGED_CONTENT | mailbox::CHANGED_WIDGET_INIT)) {
-                widget_view::draw(state.content, state.contentChanged);
+            // the elements whose content changed, and the ring's moved ends.
+            if (changed & (mailbox::CHANGED_CONTENT | mailbox::CHANGED_WIDGET_INIT |
+                           mailbox::CHANGED_ANGLES)) {
+                widget_view::draw(state.content, state.contentChanged, state.angles);
             }
             break;
         default:
-            break;                               // "No address" and "..." never change
+            break;                               // dot, "No address" and waiting never change
     }
 }
 
@@ -177,7 +183,8 @@ void draw() {
     }
 
     // The first draw() always draws: without a master nothing ever changes.
-    const Screen next = pickScreen(state);
+    const bool   late = start_screen::isLate(startTimer, millis(), state.address.valid);
+    const Screen next = pickScreen(state, late);
     if (next != shown) {
         enter(next);
         shown = next;

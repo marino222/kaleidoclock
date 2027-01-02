@@ -13,6 +13,7 @@ namespace status_view {
 void begin(LGFX& display);
 
 void drawVersionError(uint8_t received);                  // red: "Protocol vX" / "expected vY"
+void drawDot();                                           // small grey dot in the centre
 void drawNoAddress();                                     // "No address" in red
 // Diagnostic screen: "Node #slot" large, row, pos, the two counters and the
 // firmware version small.
@@ -20,7 +21,7 @@ void drawDiagnostics(const mailbox::NodeAddress& address, uint32_t lost, uint32_
 // Rewrites only the two counter lines, in place. No blink. Call while the
 // diagnostic screen is shown.
 void updateCounters(uint32_t lost, uint32_t skipped);
-void drawWaiting();                                       // "...", the firmware version below
+void drawWaiting();                                       // the dot, the firmware version below
 
 // Update screen: "Updating displays", then a progress bar, "ready", "failed" or "too big".
 void drawUpdate(const mailbox::UpdateStatus& status);
