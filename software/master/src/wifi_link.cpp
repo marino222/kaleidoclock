@@ -60,6 +60,17 @@ void makeOwnPassword() {
     store("ap", ownPassword);
 }
 
+// 15 dBm instead of 19.5. At full power the classic ESP32 loses more and more
+// packets after about a minute of the live view, up to all of them (measured,
+// tests/README.md). Again and again: the radio ignores the value while it
+// starts, and can go back to full power later.
+void keepPower(uint32_t nowMs) {
+    static uint32_t lastMs = 0;
+    if (nowMs - lastMs < 1000) return;
+    lastMs = nowMs;
+    if (WiFi.getTxPower() != WIFI_POWER_15dBm) WiFi.setTxPower(WIFI_POWER_15dBm);
+}
+
 void attempt() {
     attemptMs = millis();
     WiFi.disconnect();   // ends a running attempt: a new one is refused otherwise
@@ -123,6 +134,7 @@ void begin() {
 
 void poll() {
     const uint32_t nowMs = millis();
+    keepPower(nowMs);
     readConnection(nowMs);
     if (connected) {
         if (apIsOpen && nowMs - connectedMs >= AP_LINGER_MS) closeAp();

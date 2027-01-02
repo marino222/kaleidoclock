@@ -36,7 +36,7 @@ async function refresh() {
     state = await r.json();
     renew(state.page);
     draw();
-    if (first && !location.hash && state.wifi !== "connected") location.hash = "wifi";
+    if (first && !location.hash && state.wifi !== "connected") state.ssid ? location.hash = "wifi" : startGuide();
     if (silent) { silent = false; note(""); }
   } catch { silent = true; note("No answer from the clock. Trying again …", true, true); }
   setTimeout(refresh, 1000);
@@ -145,7 +145,6 @@ $("zone").onchange = async () => {
 //     (replica.h). Between two messages the page moves them on by itself, so
 //     the picture is as smooth as the displays.
 
-const DIAL = 240;            // everything below is in pixels of one display
 const STEP_MS = 60;          // the way from one message to the next, a bit more than their distance
 const SILENCE_MS = 7000;     // no message for this long: connect again. Longer than the 5 s
                              // the clock's web server may wait for another connection
@@ -165,12 +164,11 @@ function openLive() {
     look = JSON.parse(e.data);
     if (look.revision !== revision) loadSettings();      // another page, or USB, changed something
     from = to = [];
-    document.documentElement.style.setProperty("--w", look.width);
-    document.documentElement.style.setProperty("--h", look.height);
+    showLook();
   });
   live.addEventListener("hands", e => takeHands(e.data));
   live.onerror = () => {
-    $("live").classList.add("old");
+    $("clock").classList.add("old");
     if (live?.readyState !== EventSource.CLOSED) return;
     $("liveNote").textContent = "No live view. The clock serves two open pages at most.";
     $("liveNote").hidden = false;
@@ -180,7 +178,7 @@ function openLive() {
 function closeLive() {
   live?.close();
   live = null;
-  $("live").classList.add("old");
+  $("clock").classList.add("old");
 }
 
 // A hidden page gives its place to others. The browser's own reconnect is not
@@ -199,10 +197,11 @@ function takeHands(text) {
   const next = text.match(/.{13}/g).map(d => d[0] === "-" ? null : {
     a: [0, 3, 6].map(i => parseInt(d.slice(i, i + 3), 16) / 10),
     l: [9, 11].map(i => parseInt(d.slice(i, i + 2), 16)) });
+  noticeMovement(next);
   from = to.length === next.length ? between(progress()) : next;
   to = next;
   stepStart = performance.now();
-  $("live").classList.remove("old");
+  $("clock").classList.remove("old");
   $("liveNote").hidden = true;
   requestDraw();
 }
@@ -226,55 +225,71 @@ function requestDraw() {
   requestAnimationFrame(drawLive);
 }
 
-// The hand's color mixed with the background, as the displays do it.
-function mix(back, color, level) {
-  const part = i => {
-    const b = parseInt(back.slice(i, i + 2), 16), c = parseInt(color.slice(i, i + 2), 16);
-    return Math.round(b + (c - b) * level / 255);
-  };
-  return `rgb(${part(1)} ${part(3)} ${part(5)})`;
-}
-
 function drawLive() {
   drawing = false;
-  const canvas = $("live"), g = canvas.getContext("2d");
-  const width = Math.round(canvas.clientWidth * devicePixelRatio);
-  const scale = width / (look.width * DIAL);
-  const height = Math.round(look.height * DIAL * scale);
-  if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
-  g.setTransform(1, 0, 0, 1, 0, 0);
-  g.clearRect(0, 0, width, height);
   const p = progress();
-  between(p).forEach((dial, i) => {
-    g.setTransform(scale, 0, 0, scale, (i % look.width + .5) * DIAL * scale,
-                   (Math.floor(i / look.width) + .5) * DIAL * scale);
-    drawDial(g, dial);
-  });
+  view.setDials(between(p));
   if (p < 1) requestDraw();
 }
 
-function drawDial(g, dial) {
-  g.beginPath();
-  g.arc(0, 0, DIAL / 2 - 4, 0, 2 * Math.PI);
-  g.fillStyle = look.back;
-  g.fill();
-  if (!dial) {               // a widget or the diagnostic screen: only marked
-    g.lineWidth = 8; g.strokeStyle = "#4a4d52"; g.stroke();
-    return;
-  }
-  g.lineCap = "round";
-  for (const [hand, like, level] of [[2, 0, dial.l[1]], [0, 0, dial.l[0]], [1, 1, dial.l[0]]]) {
-    if (level < 1) continue;  // the order of the slave: hand 3 lies at the bottom
-    const length = look.lengths[like] / 100 * DIAL / 2, rad = dial.a[hand] * Math.PI / 180;
-    g.beginPath();
-    g.moveTo(0, 0);
-    g.lineTo(Math.sin(rad) * length, -Math.cos(rad) * length);
-    g.lineWidth = look.widths[like];
-    g.strokeStyle = mix(look.back, look.colors[like], level);
-    g.stroke();
-  }
+// --- The clock in the middle: 3D (views.js), or flat where that is not possible
+//     or not wanted. Both do the same, so the rest of the page doesn't care.
+
+let view = null;
+let editing = null;          // {width, height} while the arrangement is being set (arrange.js)
+
+function setView(solid) {
+  const canvas = document.createElement("canvas");   // a canvas is 3D or flat for good
+  canvas.id = "live";
+  $("live").replaceWith(canvas);
+  view?.destroy();
+  $("clock").classList.add("solid");                 // its size counts from the start
+  view = solid ? create3dView(canvas) : null;
+  $("clock").classList.toggle("solid", !!view);
+  $("solid").setAttribute("aria-pressed", !!view);
+  if (view) view.onLost = () => setView(false);
+  else if (solid) { setView(false); return; }        // no WebGL here
+  else view = createFlatView(canvas);
+  view.onTap = tapped;
+  view.setTheme(document.documentElement.dataset.theme === "dark");
+  showLook();
+  if (to.length) view.setDials(to);
+  facing();
 }
-new ResizeObserver(() => { if (look && to.length) requestDraw(); }).observe($("live"));
+
+// The part of the look the picture needs. While the arrangement is being set, the
+// grid is the one on the page, not yet the clock's.
+function showLook() {
+  const grid = editing || look || { width: 8, height: 3 };   // before the first message: the usual clock
+  if (!view) return;
+  document.documentElement.style.setProperty("--w", grid.width);
+  document.documentElement.style.setProperty("--h", grid.height);
+  const plain = { back: "#000000", colors: ["#ffffff", "#ffffff"], lengths: [90, 90], widths: [10, 10] };
+  view.setLook({ ...(look || plain), width: grid.width, height: grid.height });
+}
+
+// To the front where the right dial has to be hit.
+const facing = () => view.front(shown === "developer" || shown === "arrange");
+
+const stored = (key, value) => { try { return value === undefined ? localStorage[key] : localStorage[key] = value; } catch { /* not allowed on a sign-in page */ } };
+$("solid").onclick = () => { const on = !$("clock").classList.contains("solid"); stored("view", on ? "3d" : "flat"); setView(on); };
+
+// The dot on the diagram runs while the clock changes the minute. Play first
+// goes back one minute: that is not the movement.
+let lastChange = 0, moving = false, backFirst = false;
+function noticeMovement(next) {
+  const now = performance.now();
+  const same = to.length === next.length && next.every((d, i) => !d || !to[i] || d.a.every((a, k) => Math.abs(turn(a, to[i].a[k])) < .05));
+  if (!same) {
+    if (!moving && to.length === next.length) {
+      const left = 60 - Number(state?.time?.slice(17) || 0);
+      if (backFirst && left > feel.get().duration + 2) backFirst = false;
+      else { backFirst = false; feel.run(feel.get().duration * 1000); }
+    }
+    moving = true;
+    lastChange = now;
+  } else if (now - lastChange > 300) moving = false;
+}
 
 // --- Light and dark: like the device, until the button says otherwise ---
 
@@ -282,9 +297,9 @@ const deviceDark = matchMedia("(prefers-color-scheme: dark)");
 function setTheme(wanted) {
   const device = deviceDark.matches ? "dark" : "light";
   try { wanted && wanted !== device ? localStorage.theme = wanted : wanted && localStorage.removeItem("theme"); } catch { /* not allowed on a sign-in page */ }
-  let stored;
-  try { stored = localStorage.theme; } catch { /* same */ }
-  document.documentElement.dataset.theme = wanted || stored || device;
+  const saved = stored("theme");
+  document.documentElement.dataset.theme = wanted || saved || device;
+  view?.setTheme(document.documentElement.dataset.theme === "dark");
 }
 $("theme").onclick = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
 deviceDark.onchange = () => setTheme();
@@ -293,7 +308,7 @@ setTheme();
 // --- Panels. The address remembers the open one: /#display. So "back" on a
 //     phone closes it.
 
-const PANELS = ["movement", "look", "display", "wifi", "developer"];
+const PANELS = ["movement", "look", "display", "arrange", "wifi", "developer"];
 let shown = "";             // the open panel
 let cameFromClock = false;  // opened on this page: closing is one step back
 
@@ -307,15 +322,19 @@ function showPanel() {
     for (const p of PANELS) $("page-" + p).hidden = p !== name;
     $("panel").scrollTop = 0;
     if (name) $("title-" + name).focus({ preventScroll: true });
-    else document.querySelector(`[href="#${before}"]`).focus({ preventScroll: true });
+    else document.querySelector(`#stage [href="#${before}"]`)?.focus({ preventScroll: true });
     if (name === "wifi" && !scanning) scan();
+    tiles.show(name === "movement");
+    if (name === "arrange") beginArrange();
+    if (before === "arrange") endArrange();
+    facing();
   };
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (document.startViewTransition && !calm && !document.hidden) document.startViewTransition(change).ready.catch(() => {});   // cut short by the next one
   else change();
 }
 addEventListener("hashchange", showPanel);
-for (const a of document.querySelectorAll("#stage a")) a.onclick = () => { cameFromClock = true; };
+for (const a of document.querySelectorAll("#stage a, #panel a")) a.onclick = () => { cameFromClock = true; };
 
 function closePanel() {
   if (cameFromClock) { cameFromClock = false; history.back(); }
@@ -349,22 +368,15 @@ function showChoices() {
 
 // --- Settings: read once, and again when the page comes back to the front ---
 
-const TRANSITIONS = [["direct", "Direct"], ["turn", "Full turn"], ["oppose", "Opposing"], ["line", "Line up"],
-                     ["right", "Left to right"], ["centre", "From the centre"]];
-const ticked = () => TRANSITIONS.filter(([name]) => $("t-" + name).checked);
-const play = name => send("/api/play", { name }, "Plays as soon as the hands rest.");
+const play = name => { backFirst = true; return send("/api/play", { name }, "Plays as soon as the hands rest."); };
+let ticked = [];            // names of the chosen transitions
+const tiles = createTiles($("tiles"), {
+  onToggle: names => { ticked = names; send("/api/transitions", { ticked: names.join(" ") }); },
+  onPlay: play,
+});
+const feel = createFeel($("feel"), changed => { send("/api/transitions", changed); tiles.feel(feel.get()); });
 
-$("transitions").append(...TRANSITIONS.map(([name, title]) => {
-  const row = document.createElement("div");
-  row.className = "row";
-  row.innerHTML = `<label><input type="checkbox" id="t-${name}">${title}</label><button class="icon" aria-label="Play ${title}">
-                   <svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg></button>`;
-  row.querySelector("input").onchange = sendTransitions;
-  row.querySelector("button").onclick = () => play(name);
-  return row;
-}));
-
-const UNITS = { duration: " s", speedup: " %", brake: " %", width: " px", length: " %", brightness: " %" };
+const UNITS = { width: " px", length: " %", brightness: " %" };
 const showValue = id => {
   const e = $(id);
   $(id + "Out").textContent = e.value + UNITS[id];
@@ -377,12 +389,13 @@ async function loadSettings() {
     const s = await (await fetch("/api/settings")).json();
     if (document.querySelector("input[type=range]:active")) { setTimeout(loadSettings, 500); return; }   // not under a finger
     revision = s.revision;
-    const names = s.ticked.split(" ");
-    for (const [name] of TRANSITIONS) $("t-" + name).checked = names.includes(name);
-    for (const id of ["duration", "speedup", "brake", "ending", "style", "hands", "back", "width", "length",
+    ticked = s.ticked.split(" ");
+    tiles.set(ticked);
+    feel.set({ duration: s.duration, speedup: s.speedup, brake: s.brake, ending: s.ending, size: s.size });
+    tiles.feel(feel.get());
+    for (const id of ["style", "hands", "back", "width", "length",
                       "brightness", "rotation", "rows", "vertical", "viewx", "viewy"]) $(id).value = s[id];
     for (const id in UNITS) showValue(id);
-    $("brake").disabled = s.ending === "bounce";
     nameSides();
     $("row0last").value = s.row0last;
     $("pos0last").value = s.pos0last;
@@ -394,9 +407,7 @@ async function loadSettings() {
 
 // The values next to the clock.
 function sayValues() {
-  const names = ticked(), count = names.length;
-  const which = count === TRANSITIONS.length ? "All six" : count === 1 ? names[0][1] : `${count} of six`;
-  $("sayMovement").textContent = `${which}, ${$("duration").value} s`;
+  $("sayMovement").textContent = `${ticked.length} ${ticked.length === 1 ? "movement" : "movements"}, ${feel.get().duration} s`;
   $("sayLook").textContent = $("style").selectedOptions[0].text;
   $("sayDisplay").textContent = `${$("brightness").value} %`;
   $("styleNote").textContent = $("style").value === "closed"
@@ -412,24 +423,16 @@ async function send(path, values, text = "Saved.") {
 
 const values = (...ids) => Object.fromEntries(ids.map(id => [id, $(id).value]));
 
-function sendTransitions() {
-  const names = ticked().map(([name]) => name);
-  if (!names.length) { note("At least one has to be chosen.", true); loadSettings(); return; }
-  $("brake").disabled = $("ending").value === "bounce";   // it hits the target without braking
-  send("/api/transitions", { ticked: names.join(" "), ...values("duration", "speedup", "brake", "ending") });
-}
-for (const id of ["duration", "speedup", "brake", "ending"]) $(id).onchange = sendTransitions;
-
 $("style").onchange = () => send("/api/style", values("style"));
-const sendLook = () => send("/api/look", values("hands", "back", "width", "length"));
-for (const id of ["hands", "back", "width", "length"]) $(id).onchange = sendLook;
+// Only the changed value: this page may not know what another one has just set.
+for (const id of ["hands", "back", "width", "length"]) $(id).onchange = () => send("/api/look", values(id));
 $("lookReset").onclick = async () => {
   await send("/api/look", { hands: "#ffffff", back: "#000000", width: 10, length: 90 });
   loadSettings();
 };
-for (const id of ["brightness", "rotation"]) $(id).onchange = () => send("/api/display", values("brightness", "rotation"));
+for (const id of ["brightness", "rotation"]) $(id).onchange = () => send("/api/display", values(id));
 
-// --- Arrangement: what "first" and "last" mean depends on the direction ---
+// --- Arrangement in detail (Developer): what "first" and "last" mean depends on the direction ---
 
 function nameSides() {
   const rows = ["at the top", "at the bottom"], columns = ["at the left", "at the right"];
@@ -451,7 +454,7 @@ function showGrid() {
 }
 $("vertical").onchange = () => { nameSides(); showGrid(); };
 $("rows").oninput = showGrid;
-$("arrange").onsubmit = async event => {
+$("detail").onsubmit = async event => {
   event.preventDefault();
   const rows = $("rows").value.trim().split(/[\s,]+/).join(" ");
   if (await send("/api/layout", { rows, ...values("vertical", "row0last", "pos0last") })) loadSettings();
@@ -468,22 +471,18 @@ $("diagOff").onclick = () => test({ do: "diag", on: 0 }, "Diagnostic screen off.
 $("wave").onclick = () => test({ do: "wave", speed: $("speed").value }, "The wave runs until “Back to the time”.");
 $("move").onclick = () => test({ do: "move", ...values("deg1", "deg2") }, "The hands stay there until “Back to the time”.");
 $("view").onclick = () => send("/api/view", { x: $("viewx").value, y: $("viewy").value }, "Shown until the next restart.");
-$("clock").onclick = event => {
+
+// A tap on the clock. i: the dial, or -1. By keyboard there is no dial.
+function tapped(i) {
+  if (shown === "arrange") { tapArrange(i); return; }
   if (!look || !to.length) return;
   if (shown !== "developer") {
-    const names = ticked();
-    if (names.length) play(names[Math.floor(Math.random() * names.length)][0]);
+    if (ticked.length) play(ticked[Math.floor(Math.random() * ticked.length)]);
     return;
   }
-  const box = $("live").getBoundingClientRect();
-  const x = Math.floor((event.clientX - box.left) / box.width * look.width);
-  const y = Math.floor((event.clientY - box.top) / box.height * look.height);
-  if (x < 0 || y < 0 || x >= look.width || y >= look.height) return;   // the frame, or a key
-  const on = to[y * look.width + x] ? 1 : 0;      // a dial without a clock: switch it back
+  if (i < 0) return;
+  const x = i % look.width, y = Math.floor(i / look.width);
+  const on = to[i] ? 1 : 0;                        // a dial without a clock: switch it back
   test({ do: "diag", x, y, on }, `Diagnostic screen ${on ? "on" : "off"}: column ${x}, row ${y}.`);
-};
-
-showPanel();
-refresh();
-loadSettings();
-checkLive();
+}
+$("clock").onclick = event => { if (event.detail === 0) tapped(-1); };   // the keyboard. Taps: view.onTap

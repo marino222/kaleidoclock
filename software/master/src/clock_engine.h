@@ -34,9 +34,14 @@ const protocol::ClockInitData& look();
 // when it changes (settings::setLook).
 void poll();
 
-// Back to the time after wave() or move(). Time unknown, or grid not exactly
-// digits::COLUMNS x ROWS: the hands stay where they are.
+// Back to the time after wave() or move(). Time unknown: the hands turn as the
+// ring that widget_engine::ring() draws. Grid not exactly digits::COLUMNS x
+// ROWS: they rest.
 void showTime();
+
+// True while the clock wants to show the time but doesn't know it yet. notice
+// then puts the ring on the displays.
+bool isWaiting();
 
 // Shows a transition: the hands go back one minute and come forward again with
 // it. If a minute change is running or comes too soon, they wait for it, or it

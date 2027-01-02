@@ -21,6 +21,8 @@ The complete log with wiring, steps and all measurements is kept under the tag `
 | 5.2b | Can all nodes be updated over the bus? | ✅ 4 nodes in 49 s |
 | 5.2b | Does the real master replace the test master? | ✅ Yes, on a classic ESP32 |
 
+**Wi-Fi power.** At full power (19.5 dBm) the classic ESP32 of the prototype loses packets after about 60 s of the live view: 5 % at first, then up to 100 %. Signal strength and free memory stay the same. At 15 dBm: no loss in 150 s. The cause is not known. Not tested on the ESP32-S3.
+
 **OTA.** While a node writes 4 KB to its flash, it can't receive for up to 119 ms. During an update, the master therefore pauses for 238 ms after every 4 KB.
 
 <a id="pcb-prototype-design"></a>

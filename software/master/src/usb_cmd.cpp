@@ -1,6 +1,8 @@
 #include "usb_cmd.h"
 
 #include <Arduino.h>
+#include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <stdlib.h>
 #include <string.h>
 #include <esp_log.h>
@@ -407,7 +409,8 @@ void cmdInfo() {
     Serial.printf(" | look %s %s %u %u", hands, back, settings::look().lengthPct, settings::look().width);
     printWifi();
     printTime();
-    Serial.println();
+    Serial.printf(" | signal %d dBm, channel %d, sends with %.1f dBm | free %u B\n", int(WiFi.RSSI()), int(WiFi.channel()), WiFi.getTxPower() / 4.0,
+                  unsigned(heap_caps_get_free_size(MALLOC_CAP_8BIT)));
 }
 
 void runLine(char* text) {

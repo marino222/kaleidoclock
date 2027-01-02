@@ -14,7 +14,7 @@
 //   POST /api/layout       rows ("8 8 8"), vertical, row0last, pos0last (0 or 1)
 //   POST /api/view         x, y                 development: settings::setView()
 //   POST /api/test         do: time, wave (speed), move (deg1, deg2), diag (on; x and y,
-//                          or all dials without them)
+//                          or all dials without them), numbers (on): notice::showNumbers()
 // In transitions, look and display every value may be left out: it stays as it is.
 // Answers: 200 "ok", or 400 with the reason. Nothing is changed then.
 

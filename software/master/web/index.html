@@ -5,10 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kaleidoclock</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="movement.css">
 </head>
 <body>
 <header>
   <h1>Kaleidoclock</h1>
+  <button id="solid" class="icon" aria-label="Clock in 3D"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg></button>
   <button id="theme" class="icon" aria-label="Light or dark"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg></button>
 </header>
 <main>
@@ -25,18 +27,10 @@
 <section id="page-movement" aria-labelledby="title-movement" hidden>
   <header><h2 id="title-movement" tabindex="-1">Movement</h2>
     <button class="icon close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
-  <p class="muted">What the hands do at every minute change. With several, the clock picks one at random.</p>
-  <div id="transitions"></div>
-  <label class="slider" for="duration"><span>Duration</span><output id="durationOut"></output></label>
-  <input id="duration" type="range" min="3" max="20">
-  <label class="slider" for="speedup"><span>Speeding up</span><output id="speedupOut"></output></label>
-  <input id="speedup" type="range" min="0" max="100" step="5">
-  <label class="slider" for="brake"><span>Braking</span><output id="brakeOut"></output></label>
-  <input id="brake" type="range" min="0" max="100" step="5">
-  <span class="field">Ending</span>
-  <select id="ending" class="choose" aria-label="Ending">
-    <option value="smooth">Smooth</option><option value="swing">Swing past</option><option value="bounce">Bounce</option>
-  </select>
+  <p class="muted">What the hands do at every minute change. The clock picks one of the chosen at random.</p>
+  <div id="tiles"></div>
+  <h3>How they move</h3>
+  <div id="feel"></div>
 </section>
 <section id="page-look" aria-labelledby="title-look" hidden>
   <header><h2 id="title-look" tabindex="-1">Look</h2>
@@ -63,26 +57,29 @@
   <select id="rotation" class="choose" aria-label="Rotation of every display">
     <option value="0">0°</option><option value="1">90°</option><option value="2">180°</option><option value="3">270°</option>
   </select>
-  <details>
-    <summary>Arrangement</summary>
-    <p class="muted">How the displays are wired. Needed once, after building. The diagnostic screen (Developer) shows the order.</p>
-    <form id="arrange">
-      <label class="field" for="rows">Displays per row, one number for each row</label>
-      <input id="rows" autocomplete="off" placeholder="8 8 8">
-      <label class="field" for="vertical">The rows run</label>
-      <select id="vertical"><option value="0">from left to right</option><option value="1">from top to bottom</option></select>
-      <label class="field" for="row0last">The first row is</label>
-      <select id="row0last"></select>
-      <label class="field" for="pos0last">The first display of a row is</label>
-      <select id="pos0last"></select>
-      <p class="muted" id="gridNote"></p>
-      <button class="button main">Apply</button>
-    </form>
-  </details>
+  <a class="button" href="#arrange">Arrange the displays</a>
+</section>
+<section id="page-arrange" aria-labelledby="title-arrange" hidden>
+  <header><h2 id="title-arrange" tabindex="-1">Arrange the displays</h2>
+    <button class="icon close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <p class="steps" aria-hidden="true"></p>
+  <div id="sizeBox">
+    <div class="stepper"><span>Side by side</span><button id="wideLess" aria-label="Fewer columns">−</button><output id="wide"></output><button id="wideMore" aria-label="More columns">+</button></div>
+    <div class="stepper"><span>On top of each other</span><button id="highLess" aria-label="Fewer rows">−</button><output id="high"></output><button id="highMore" aria-label="More rows">+</button></div>
+  </div>
+  <p id="arrangeSay" class="say" role="status"></p>
+  <div id="turnBox">
+    <p>Do the numbers on the real displays stand upright?</p>
+    <button id="turn" class="button">Turn them by 90°</button>
+  </div>
+  <button id="arrangeAgain" class="button">Start again</button>
+  <button id="arrangeSave" class="button main">Save</button>
 </section>
 <section id="page-wifi" aria-labelledby="title-wifi" hidden>
   <header><h2 id="title-wifi" tabindex="-1">Wi-Fi and time</h2>
     <button class="icon close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <p class="steps" aria-hidden="true"></p>
+  <div id="wifiBox">
   <p id="status">Connecting to the clock …</p>
   <form id="join">
     <label class="field" for="network">Network</label>
@@ -99,11 +96,16 @@
   </form>
   <button id="forget" class="button" hidden>Forget Wi-Fi</button>
 
+  <button id="keepWifi" class="button" hidden>Keep this network</button>
+  </div>
+  <div id="zoneBox">
   <h3>Time</h3>
   <p>The clock's time is <span id="time">--:--:--</span>.</p>
   <label class="field" for="zone">Time zone</label>
   <select id="zone"></select>
   <p id="zoneNote" class="muted"></p>
+  <button id="zoneNext" class="button main" hidden>Next</button>
+  </div>
 </section>
 <section id="page-developer" aria-labelledby="title-developer" hidden>
   <header><h2 id="title-developer" tabindex="-1">Developer</h2>
@@ -124,6 +126,23 @@
     <div><label class="field" for="deg2">Hand 2, degrees</label><input id="deg2" type="number" min="0" max="359" value="180"></div>
   </div>
   <button id="move" class="button">Move</button>
+  <h3>Setup</h3>
+  <p class="muted">The guide that a new clock starts with.</p>
+  <button id="guide" class="button">Start the setup guide</button>
+  <h3>Arrangement in detail</h3>
+  <p class="muted">Also for rows of different length.</p>
+  <form id="detail">
+    <label class="field" for="rows">Displays per row, one number for each row</label>
+    <input id="rows" autocomplete="off" placeholder="8 8 8">
+    <label class="field" for="vertical">The rows run</label>
+    <select id="vertical"><option value="0">from left to right</option><option value="1">from top to bottom</option></select>
+    <label class="field" for="row0last">The first row is</label>
+    <select id="row0last"></select>
+    <label class="field" for="pos0last">The first display of a row is</label>
+    <select id="pos0last"></select>
+    <p class="muted" id="gridNote"></p>
+    <button class="button main">Apply</button>
+  </form>
   <h3>Part of the grid</h3>
   <p class="muted">A small array can show another part of a large grid. Not stored.</p>
   <div class="pair">
@@ -136,6 +155,10 @@
 </main>
 <p id="note" role="status"></p>
 <script src="zones.js"></script>
+<script src="views.js"></script>
+<script src="movement.js"></script>
 <script src="app.js"></script>
+<script src="arrange.js"></script>
+<script src="start.js"></script>
 </body>
 </html>

@@ -9,6 +9,7 @@ The firmware of the master: an ESP32-S3 that decides what the whole array shows 
 - [Data flow](#data-flow)
 - [Grid and orientation](#grid-and-orientation)
 - [Wi-Fi and time](#wi-fi-and-time)
+- [Web page](#web-page)
 - [Showing the time](#showing-the-time)
 - [Firmware update of the slaves](#firmware-update-of-the-slaves)
 - [USB commands](#usb-commands)
@@ -95,7 +96,7 @@ flowchart LR
   addr_tx --> ADDR([ADDR])
 ```
 
-Dotted: later. `wifi_link` connects the master to the home network. `time_source` sets the system clock, and every module on core 0 can read it. `notice` shows a hint on the displays when one of the two needs the user.
+Dotted: later. `wifi_link` connects the master to the home network. `time_source` sets the system clock, and every module on core 0 can read it. `notice` decides what the displays show while one of the two is missing.
 
 ## File map
 
@@ -106,20 +107,21 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `main.cpp` | Startup, the control task on core 0 and the loop on core 1. Only connects the modules | both | ✅ |
 | `include/board.h` | Pins per board (`esp32s3`, `esp32dev`) | – | ✅ |
 | `usb_cmd` | Text commands over USB → `settings`, `clock_engine`, `widget_engine`. Receives the update image | 0 | ✅ |
+| `http_server` | The ESP32's web server, but up to 5 connections at once. A silent one doesn't hold up the others | 0 | ✅ |
 | `web_ui` | Serves the web page, the Wi-Fi setup and the time zone | 0 | ✅ |
 | `web_api` | What the page can read and set: transitions, look, display, arrangement, tests. Calls the same functions as `usb_cmd` | 0 | ✅ |
 | `replica` | Sends the finished angles to every open web page (at most two), 20 times per second. The page draws the whole clock from them, live | 0 | ✅ |
 | `master_update` | Writes a new master firmware into the unused firmware slot and switches to it | 0 | ✅ |
-| `web/` | The page (`index.html`): the live clock in the middle, the settings in panels next to it, light and dark. And the time zone table (`zones.js`). Both are built into the firmware | – | ✅ |
-| `tools/gzip_web.py` | Compresses `web/` before every build | – | ✅ |
+| `web/` | The page, see [Web page](#web-page) | – | ✅ |
+| `tools/gzip_web.py` | Makes one compressed file out of `web/` before every build | – | ✅ |
 | `tools/gen_zones.py` | Generates `zones.js` from the time zone data of a Linux PC | – | ✅ |
 | `wifi_link` | Joins the home network. Opens its own access point for the setup if that fails. Keeps the passwords | 0 | ✅ |
 | `time_source` | Sets the system clock via NTP, with the time zone | 0 | ✅ |
-| `notice` | Decides which hint is on the displays: how to join the access point, "No Wi-Fi", "No time" | 0 | ✅ |
+| `notice` | Decides what is on the displays besides the clock: ring, QR code, "No Wi-Fi", "No time", the numbers for the arrangement | 0 | ✅ |
 | `settings` | The user's settings: layout, orientation, rotation, brightness, repeat period, time zone, digit style, transitions, look of the hands. Loads them from NVS at boot, stores every change at once | 0 | ✅ |
 | `clock_engine` | Clock mode: decides **what** the hands do and **when**, and writes it as a motion into the mailbox, plus the clock look of every node. Shows the time. `move` and the wave are for tests | 0 | ✅ |
 | `digits` | The shapes of the digits: where the hands of a dial point | 0 | ✅ |
-| `transitions` | The six ways from one time to the next, as a motion per dial | 0 | ✅ |
+| `transitions` | The seven ways from one time to the next, as a motion per dial | 0 | ✅ |
 | `color` | `ffa500` ↔ RGB565, the color format of the displays | 0 | ✅ |
 | `widget_engine` | Widget mode: builds the widget of one node: elements, where they sit on the display, fonts, texts | 0 | ✅ |
 | `mailbox` | Hand-over between the cores. Holds state, not messages | both | ✅ |
@@ -167,7 +169,7 @@ To check it: the diagnostic screen shows address, row and pos on every node. If 
 
 ## Wi-Fi and time
 
-The clock has no keyboard. To learn the home network, it opens its own Wi-Fi, the access point "Kaleidoclock". The displays show its name, its password and the address to open.
+The clock has no keyboard. To learn the home network, it opens its own Wi-Fi, the access point "Kaleidoclock". The displays show a QR code to join it, and its name and password as text.
 
 | Situation | Access point |
 | --- | --- |
@@ -178,17 +180,46 @@ The clock has no keyboard. To learn the home network, it opens its own Wi-Fi, th
 
 So a new router password needs no USB: unplug the clock, plug it in and wait 3 minutes.
 
+What the displays show meanwhile:
+
+| Situation | Displays |
+| --- | --- |
+| Power-on | A dot, then a turning ring on every display until the time is known |
+| Time still unknown after 30 s | The ring. "No Wi-Fi" or "No time" on the first display |
+| Access point open | QR code, name and password, address. The others: ring, or dark at the very first setup |
+| A phone has joined it | QR code with the address of the page |
+
+The ring is drawn by the slaves between hand 2 and hand 1. So it turns in step on all displays and needs no bus traffic of its own.
+
 A phone that joins the access point opens the setup page by itself. At home the page is at `http://kaleidoclock.local`. It has no login: everyone in the home network can change the settings, but no page shows a password.
 
 - **Passwords:** every clock makes its own random access point password at the first start. It and the home Wi-Fi password are in NVS, not encrypted. Only the displays show the first one, nothing shows the second one.
+- **Transmit power:** 15 dBm, not the maximum. At full power the prototype loses packets ([tests/README.md](../../tests/README.md)).
 - **Time:** from `pool.ntp.org`, once per hour. The clock has no battery, so after a power cut the time is unknown until the first answer.
 - **Time zone:** a POSIX TZ line. It contains the summer time rules, so the change needs no code. The page translates the browser's time zone into this line.
 
 Details are in the headers: [`wifi_link.h`](src/wifi_link.h), [`time_source.h`](src/time_source.h), [`notice.h`](src/notice.h).
 
+## Web page
+
+Plain JavaScript without a library. The browser keeps the page and only loads it again after a firmware update.
+
+| File | Job |
+| --- | --- |
+| `index.html`, `style.css` | Structure and look, light and dark |
+| `app.js` | Talks to the clock. The panels |
+| `views.js` | The clock in the middle, in 3D (WebGL) or flat. The flat one is also used where WebGL is missing |
+| `movement.js`, `movement.css` | The moving tiles and the speed diagram |
+| `arrange.js` | Arrangement by tapping displays 1 and 2 |
+| `start.js` | The guide for a new clock |
+| `zones.js` | Time zone table |
+
+- **Only changed values are sent.** Two open pages don't overwrite each other.
+- **`movement.js` repeats the math of `clock_animator` and `transitions`** for the previews. A change there needs the same change here.
+
 ## Showing the time
 
-The time needs a grid of 8 x 3. On any other grid the hands rest.
+The time needs a grid of 8 x 3. On any other grid the hands rest at the lower left.
 
 - **Minute change:** the movement starts 8 s early (adjustable, 3 to 20 s) and ends at second 0. In between the hands rest.
 - **Jump:** after power-on or a new time zone, the hands go straight to the right time within 3 s.
@@ -202,7 +233,7 @@ Two hands can't draw every digit completely. So there are two styles:
 
 While a dial needs no third hand, it lies hidden under hand 1.
 
-There are six ways from one time to the next. In all but `direct` every dial takes part, also the black ones:
+There are seven ways from one time to the next. In all but `direct` every dial takes part, also the black ones:
 
 | Transition | Movement |
 | --- | --- |
@@ -212,8 +243,9 @@ There are six ways from one time to the next. In all but `direct` every dial tak
 | `line` | All dials form parallel lines, turn together and split up again |
 | `right` | A wave, column after column |
 | `centre` | A wave, from the centre outwards |
+| `wave` | Like `line`, but every dial is a bit further: the lines form a wave that runs across the clock |
 
-The user ticks the ones they like. The clock picks a random one of them, never the same twice in a row. The feel is one setting for all: duration, speeding up, braking, and the ending (`smooth`, `swing` past the target, `bounce`).
+The user ticks the ones they like. The clock picks a random one of them, never the same twice in a row. The feel is one setting for all: duration, speeding up, braking, and the ending (`smooth`, `swing` past the target, `bounce`). `swing` and `bounce` come after the way and take less than a second. Their size is 3 to 20°.
 
 To test it on the 2x2: `layout 3 3 3 3 3 3 3 3` makes it a corner of the full grid, `view 6 0` moves it to the last digit.
 
@@ -224,7 +256,7 @@ The image comes over USB with its CRC32 (`u <size> <crc>`, sent by [`software/sl
 1. **Check.** The master computes the CRC32 of what arrived. A mismatch: `error crc`, nothing goes on the bus. Without this check, a byte broken on USB would be broadcast with a matching CRC, and the slaves would install it.
 2. **Rounds.** `update_tx` replaces all normal frames. 3 rounds of all chunks. After every 16 chunks (4 KB, one flash write on the slave): 238 ms pause, counted from the last byte on the wire. The pause is measured in [tests/README.md, OTA](../../tests/README.md). `TRUNK` keeps running.
 3. **Install.** `UPDATE_INSTALL` every 100 ms for 2 s.
-4. **Result.** 10 s silence: the array shows "..." with the new version, or "failed".
+4. **Result.** 10 s silence: the array shows a dot, after 5 s with the new version, or "failed".
 5. **Back.** Every node counts as changed, the normal frames resume.
 
 The slave side is in the [slave README](../slave/README.md#firmware-update).
@@ -248,14 +280,14 @@ One line per command, one reply line. Every setting is stored in NVS at once. Th
 | `time` | Back to the time after `wave` or `move` |
 | `style closed` | Digit style: `mechanical` or `closed` |
 | `transitions turn line` | Which transitions may run. Only one: always that one |
-| `change 8 50 50 smooth` | Duration in s, speeding up and braking 0–100, ending `smooth`, `swing` or `bounce` |
+| `change 8 40 40 swing 10` | Duration in s, speeding up and braking in % of it (at most 100 together), ending `smooth`, `swing` or `bounce`, its size in degrees |
 | `play line` | Shows a transition now: back one minute, then forward again |
 | `look ffffff 000000 90 10` | Color of the hands and the background, length in %, width in px |
 | `view 6 0` | Development: a small array shows another part of a large grid, here from x = 6, y = 0 on. Not stored |
 | `wifi "name" "password"` | Joins this Wi-Fi. Open network: `""` |
 | `forget` | Erases the stored Wi-Fi and opens the access point |
 | `zone CET-1CEST,M3.5.0,M10.5.0/3` | Time zone as a POSIX TZ line |
-| `info` | All settings, the Wi-Fi state and the time in one line. Never a password |
+| `info` | All settings, the Wi-Fi state, the time, the signal strength and the free memory in one line. Never a password |
 | `u <size> <crc>` | Slave update. Used by `bus_update.py` |
 
 ## Build and flash

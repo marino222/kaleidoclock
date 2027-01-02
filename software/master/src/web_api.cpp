@@ -5,6 +5,7 @@
 #include "clock_engine.h"
 #include "color.h"
 #include "mailbox.h"
+#include "notice.h"
 #include "settings.h"
 #include "transitions.h"
 
@@ -206,6 +207,11 @@ void postTest() {
         answer(decimal("speed", &a) && clock_engine::wave(a, MS, mailbox::CURVE_EASE_IN_OUT));
     } else if (what == "move") {
         answer(decimal("deg1", &a) && decimal("deg2", &b) && clock_engine::move(a, b, MS, mailbox::CURVE_EASE_IN_OUT));
+    } else if (what == "numbers") {
+        bool on;
+        if (!yesNo("on", &on)) return answer(false);
+        notice::showNumbers(on);
+        answer(true);
     } else {
         answer(what == "diag" && setDiag());
     }

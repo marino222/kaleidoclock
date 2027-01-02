@@ -23,15 +23,15 @@ header .icon { margin: -.5rem -.75rem -.5rem 0; }
 main { flex: 1; min-height: 0; display: flex; }
 #stage { flex: 1; min-width: 0; overflow: auto; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr auto auto 1fr auto;
          justify-content: center; padding: 0 1.25rem 1rem; margin: 0 auto;
-         --wide: calc((var(--high, 100dvh - 22rem)) * var(--w, 8) / var(--h, 3)); max-width: min(62rem, var(--wide) + 2.5rem); }
+         --ratio: calc(var(--w, 8) / var(--h, 3)); --wide: calc((var(--high, 100dvh - 23rem)) * var(--ratio)); max-width: min(62rem, max(var(--wide) + 2.5rem, 38rem)); }
 
 /* The clock: black front, dials, its shadow on the wall */
 #clock { grid-column: 1 / -1; grid-row: 2 / 4; justify-self: center; display: block; cursor: pointer;
-         width: 100%; padding: 2.2%; border: 1px solid var(--rim);
+         width: min(100%, var(--wide)); padding: 2.2%; border: 1px solid var(--rim);
          border-radius: clamp(.8rem, 3.5vw, 1.8rem); background: var(--case);
          box-shadow: 0 1.6rem 2.6rem -1.2rem var(--floor), 0 .2rem .5rem var(--floor); view-transition-name: clock; }
 #clock:focus-visible { outline-offset: 6px; border-radius: clamp(.8rem, 3.5vw, 1.8rem); }
-#live { display: block; width: 100%; aspect-ratio: var(--w, 8) / var(--h, 3); transition: opacity .3s; }
+#live { display: block; width: 100%; aspect-ratio: var(--ratio); transition: opacity .3s; }
 #live.old { opacity: .35;      /* no live view yet: empty dials */
   background: radial-gradient(circle closest-side, #000 95%, transparent 97%) 0 0 / calc(100% / var(--w, 8)) calc(100% / var(--h, 3)); }
 
@@ -131,3 +131,29 @@ summary::after { content: "+"; color: var(--muted); font-weight: 400; }
 #note.bad { background: var(--bad); }
 ::view-transition-group(*) { animation-duration: .32s; animation-timing-function: cubic-bezier(.3, 0, .1, 1); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* The clock in 3D: no drawn case around it, room to turn */
+#clock.solid { padding: 0; border: 0; background: none; box-shadow: none; }
+#stage:has(.solid) { --ratio: calc((var(--w, 8) + 1) / (var(--h, 3) + 1)); }
+#clock.old.solid #live { background: none; }
+#clock.old.solid #live { opacity: .6; }
+#live { touch-action: pan-y; }
+#solid[aria-pressed=true] svg { fill: var(--fill); stroke-width: 2; }
+header h1 { flex: 1; }
+header .icon + .icon { margin-left: .5rem; }
+#stage { overflow: hidden auto; }
+
+/* Arrangement and guide */
+a.button { display: grid; place-items: center; }
+#page-display a.button { margin-top: 2rem; }
+.stepper { display: flex; align-items: center; gap: .5rem; min-height: 3.4rem; border-bottom: 1px solid var(--line); }
+.stepper span { flex: 1; }
+.stepper output { min-width: 2.2rem; text-align: center; font-size: 1.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stepper button { width: 2.75rem; height: 2.75rem; border: 0; border-radius: 50%; background: var(--fill); font-size: 1.3rem; cursor: pointer; }
+.stepper button:disabled { opacity: .35; cursor: default; }
+.say { margin: 1.2rem 0 !important; font-size: 1.1rem; font-weight: 500; }
+.steps { display: flex; gap: .4rem; margin: .2rem 0 1rem !important; }
+.steps[hidden] { display: none; }
+.steps span { flex: 1; padding-top: .5rem; border-top: 3px solid var(--line); color: var(--muted); font-size: .8rem; }
+.steps .done { border-color: var(--muted); }
+.steps .now { border-color: var(--ink); color: var(--ink); font-weight: 600; }

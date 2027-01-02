@@ -19,6 +19,16 @@ constexpr uint32_t SHORTEST_MS   = 1000;    // a minute change that was noticed 
 constexpr uint32_t REPLAY_BACK_MS = 1000;   // play(): back to the minute before
 constexpr uint32_t REPLAY_REST_MS = 500;    // and a short rest there
 
+// The ring while the time is unknown: hand 1 is its head, hand 2 its tail. They
+// take turns at being the faster one, so the arc grows and shrinks.
+constexpr float    SPIN_FAST     = 450;     // degrees per second
+constexpr float    SPIN_SLOW     = 150;
+constexpr uint32_t SPIN_HALF_MS  = 800;     // then the other hand is the faster one
+constexpr uint32_t SPIN_RAMP_MS  = 300;
+constexpr float    SPIN_ARC      = 40;      // degrees at the start
+constexpr uint32_t SPIN_AHEAD_MS = 200;     // write the next two rounds this early, while the speeds are constant
+constexpr float    REST_DEG      = 225;     // hands that show nothing, as in digits.cpp
+
 constexpr float    WAVE_STEP_DEG  = 45;     // offset between neighbouring grid positions
 constexpr uint32_t WAVE_SETTLE_MS = 1000;   // turning to the offsets
 constexpr uint32_t BRAKE_MS       = 500;    // a running wave stops before a move
@@ -52,6 +62,9 @@ bool                    hasWanted = false;
 bool                    isBack    = false;   // play() has shown the minute before
 uint32_t                restsAtMs = 0;       // when the current movement ends
 
+bool     spinning   = false;
+uint32_t spinNextMs = 0;       // when the rounds written so far end
+
 uint8_t gridWidth  = 0;
 uint8_t gridHeight = 0;
 
@@ -78,6 +91,36 @@ void forEachPosition(Fn fn) {
 // Hands 1 and 2 fully visible, hand 3 hidden. For the test motions.
 void hideThird(uint32_t ms) {
     for (mailbox::Fade& f : motion.fades) f = {255, 0, millis(), ms, 0, 0};
+}
+
+bool timeKnown() {
+    time_source::LocalTime t;
+    return time_source::now(&t);
+}
+
+// Turns the hands as a ring (widget_engine::ring), all in step. Called again and
+// again: writes two rounds at a time. Each one starts exactly where the last
+// one ended.
+void spin() {
+    const uint32_t now = millis();
+    if (spinning && int32_t(spinNextMs - now) > int32_t(SPIN_AHEAD_MS)) return;
+    memset(&motion, 0, sizeof(motion));
+    const uint32_t start = spinning ? spinNextMs : now + 50;
+    forEachPosition([&](uint8_t, uint8_t, mailbox::HandMotion* hands) {
+        for (uint8_t k = 0; k < mailbox::HANDS; k++) {
+            Segment* s = hands[k].segments;
+            uint8_t  n = 0;
+            if (!spinning) s[n++] = toAngle(k == 1 ? 0 : SPIN_ARC, now, 0, mailbox::CURVE_LINEAR);
+            for (uint8_t half = 0; n < (spinning ? 4 : 3); n++, half++) {
+                const bool fast = (half % 2 == 0) == (k != 1);
+                s[n] = atSpeed(fast ? SPIN_FAST : SPIN_SLOW, start + half * SPIN_HALF_MS, SPIN_RAMP_MS, mailbox::CURVE_EASE_IN_OUT);
+            }
+        }
+    });
+    hideThird(0);
+    mailbox::setMotion(motion);
+    spinNextMs = start + (spinning ? 4 : 2) * SPIN_HALF_MS;
+    spinning   = true;
 }
 
 // The user's look for the nodes. True if it changed.
@@ -229,7 +272,21 @@ void followTime(bool brake) {
 }
 
 // True while the wave turns the hands: the next motion has to brake first.
-bool turning() { return running == RUNNING_WAVE && waveSpeed != 0; }
+bool turning() { return spinning || (running == RUNNING_WAVE && waveSpeed != 0); }
+
+// The time, or the ring while it is unknown.
+void showTimeOrSpin(bool brake) {
+    if (!timeKnown()) { spin(); return; }
+    const bool ended = spinning;
+    spinning = false;
+    followTime(brake || ended);
+    if (!ended || hasTarget) return;
+    // No room for the time on this grid: the hands rest.
+    for (float& deg : moveDeg) deg = REST_DEG;
+    moveMs    = JUMP_MS;
+    moveCurve = mailbox::CURVE_EASE_IN_OUT;
+    buildMove(true);
+}
 
 // Reads the grid size from the settings. True if it changed.
 bool readGridSize() {
@@ -260,7 +317,8 @@ void poll() {
         style     = settings::digitStyle();
         hasTarget = false;   // the same time again, in the other style
     }
-    if (running == RUNNING_TIME) followTime(false);
+    if (resized) spinning = false;   // the new positions need the ring too
+    if (running == RUNNING_TIME) showTimeOrSpin(false);
     if (!resized) return;
     // The new grid has other positions: start the current motion again.
     if (running == RUNNING_WAVE) buildWave(waveSpeed, 0, mailbox::CURVE_LINEAR, true);
@@ -271,8 +329,10 @@ void showTime() {
     const bool brake = turning();
     running   = RUNNING_TIME;
     hasTarget = false;
-    followTime(brake);
+    showTimeOrSpin(brake);
 }
+
+bool isWaiting() { return running == RUNNING_TIME && !timeKnown(); }
 
 bool play(transitions::Transition t) {
     if (t >= transitions::COUNT) return false;
@@ -292,6 +352,7 @@ bool clockAt(mailbox::GridPos pos) {
 bool wave(float degPerS, uint32_t rampMs, mailbox::Curve curve) {
     if (fabsf(degPerS) > MAX_SPEED || rampMs > MAX_MS) return false;
     const bool withOffset = running != RUNNING_WAVE;
+    spinning  = false;
     hasWanted = false;
     running   = RUNNING_WAVE;
     waveSpeed = degPerS;
@@ -302,6 +363,7 @@ bool wave(float degPerS, uint32_t rampMs, mailbox::Curve curve) {
 bool move(float deg1, float deg2, uint32_t ms, mailbox::Curve curve) {
     if (deg1 < 0 || deg1 >= 360 || deg2 < 0 || deg2 >= 360 || ms > MAX_MS) return false;
     const bool brake = turning();
+    spinning   = false;
     hasWanted  = false;
     running    = RUNNING_MOVE;
     moveDeg[0] = deg1;
