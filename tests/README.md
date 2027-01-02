@@ -18,7 +18,7 @@ The complete log with wiring, steps and all measurements is kept under the tag `
 | 5.2b | Do nodes find their address on their own? | ✅ Yes, in any boot order |
 | 5.2b | Do all nodes move in sync? | ✅ No offset visible on the 2×2 |
 | 5.2b | Can one node show a widget while the others show the clock? | ✅ Yes |
-| 5.2b | Can all nodes be updated over the bus? | ✅ 4 nodes in 49 s |
+| 5.2b | Can all nodes be updated over the bus? | ✅ 4 nodes in 49 s, 50 s from the ESP32-S3 |
 | 5.2b | Does the real master replace the test master? | ✅ Yes, on a classic ESP32 and on an ESP32-S3 |
 
 **Wi-Fi power.** At full power (19.5 dBm) the classic ESP32 of the prototype loses packets after about 60 s of the live view: 5 % at first, then up to 100 %. Signal strength and free memory stay the same. At 15 dBm: no loss in 150 s. The cause is not known. The ESP32-S3 also runs at 15 dBm: no loss in 95 s. Full power is not tested on it.
