@@ -23,6 +23,9 @@ constexpr uint8_t QR_MAX_SIDE    = 17 + 4 * QR_MAX_VERSION;
 LGFX*                    screen = nullptr;   // the display, set by begin()
 LGFX_Sprite*             frame  = nullptr;   // full-screen buffer, borrowed from renderer
 protocol::WidgetInitData form{};             // the last WIDGET_INIT: which elements, where, how
+// Colours are copied out of `form` before LovyanGFX gets them: it takes them by
+// reference, `form` is packed, and the RP2040 halts on a read from an odd address.
+uint16_t background = 0;
 Box                      lastBox[protocol::MAX_WIDGET_ELEMENTS];   // where each element was drawn last
 bool                     fullRedraw = true;  // next draw() sends the full screen
 ring::Arc                arc;                // where the rings are drawn
@@ -123,20 +126,22 @@ Box measure(uint8_t i, const mailbox::ElementContent content[]) {
 // The frame, 1 px of gap, then the filled part from the left.
 void drawBar(const protocol::WidgetElement& e, const Box& b, uint8_t percent) {
     if (percent > 100) percent = 100;
-    frame->drawRect(b.x, b.y, b.w, b.h, e.color);
-    frame->fillRect(b.x + 2, b.y + 2, (b.w - 4) * percent / 100, b.h - 4, e.color);
+    const uint16_t color = e.color;               // a copy, see `background`
+    frame->drawRect(b.x, b.y, b.w, b.h, color);
+    frame->fillRect(b.x + 2, b.y + 2, (b.w - 4) * percent / 100, b.h - 4, color);
 }
 
 // The light square, then the dark modules. Sharp edges: whole pixels only.
 void drawQr(const protocol::WidgetElement& e, const Box& b) {
-    const uint8_t m    = e.params[0];                          // pixels per module
+    const uint8_t  m     = e.params[0];                        // pixels per module
+    const uint16_t color = e.color;                            // a copy, see `background`
     const int16_t left = b.x + qr::MARGIN_MODULES * m;
     const int16_t top  = b.y + qr::MARGIN_MODULES * m;
-    frame->fillRect(b.x, b.y, b.w, b.h, form.bgColor);
+    frame->fillRect(b.x, b.y, b.w, b.h, background);
     for (uint8_t y = 0; y < qrCode.size; y++) {
         for (uint8_t x = 0; x < qrCode.size; x++) {
             if (lgfx_qrcode_getModule(&qrCode, x, y)) {
-                frame->fillRect(left + x * m, top + y * m, m, m, e.color);
+                frame->fillRect(left + x * m, top + y * m, m, m, color);
             }
         }
     }
@@ -163,7 +168,7 @@ Box drawElement(uint8_t i, const mailbox::ElementContent content[], const Box& c
             break;
         default:                                  // text
             frame->setTextDatum(textdatum_t::top_left);   // (x, y) of drawString() = top left of the box
-            frame->setTextColor(e.color);                 // no background colour: see-through
+            frame->setTextColor(uint16_t(e.color));       // no background colour: see-through
             frame->drawString(Text(content[i]).s, b.x, b.y);
             break;
     }
@@ -193,7 +198,7 @@ void repaint(Box area, const mailbox::ElementContent content[]) {
     if (area.empty()) return;
 
     frame->setClipRect(area.x, area.y, area.w, area.h);   // drawing stays inside the box
-    frame->fillRect(area.x, area.y, area.w, area.h, form.bgColor);
+    frame->fillRect(area.x, area.y, area.w, area.h, background);
     for (uint8_t j = 0; j < form.elementCount; j++) {     // not drawAll(): the other boxes stay
         if (geometry::intersects(lastBox[j], area)) {     // as they are, until their own redraw
             drawElement(j, content, area);
@@ -234,7 +239,8 @@ void begin(LGFX& display, LGFX_Sprite& buffer) {
 }
 
 void configure(const protocol::WidgetInitData& init) {
-    form = init;
+    form       = init;
+    background = init.bgColor;
     for (Box& b : lastBox) b = Box{};   // nothing of the new widget is on screen yet
     forceFullRedraw();
 }
@@ -253,7 +259,7 @@ void draw(const mailbox::ElementContent content[], uint8_t changed,
 
     screen->startWrite();                         // one SPI transaction for everything
     if (fullRedraw) {
-        frame->fillScreen(form.bgColor);          // also clears what the clock left in the buffer
+        frame->fillScreen(background);          // also clears what the clock left in the buffer
         drawAll(content);
         frame->pushSprite(screen, 0, 0);
         fullRedraw = false;

@@ -9,6 +9,7 @@
 #include "update.h"
 #include "backlight.h"
 #include "renderer.h"
+#include "hang_guard.h"
 
 // Startup handshake (from phase 3.2). arduino-pico starts core 1 before core 0
 // enters setup(). Core 1 must wait until core 0 has set the SPI clock and the
@@ -33,11 +34,13 @@ void setup() {
     update::begin();           // LittleFS, before the first update frame can arrive
     address::begin();
     bus_rx::begin();
+    hang_guard::begin();       // last: from here on it has to be fed
 }
 
 void loop() {
     address::poll();
     bus_rx::poll();
+    hang_guard::poll();
 }
 
 // ---- Core 1: display ----
@@ -51,4 +54,5 @@ void setup1() {
 
 void loop1() {
     renderer::draw();
+    hang_guard::displayRuns();
 }

@@ -78,6 +78,7 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `qr` | Text and place of a QR code. The encoder is the one in LovyanGFX | 1 |
 | `box.h` | A rectangle on the screen, for `widget_view` and `ring` | 1 |
 | `backlight` | PWM on GPIO21, brightness from `CMD_DISPLAY` | 1 |
+| `hang_guard` | Restarts the node when a core hangs, with the RP2040's watchdog | both |
 | `diagnostics` | Counters `lost` and `skipped` for the diagnostic screen. Written on core 0, read on core 1 | 0 |
 
 The protocol comes from [`shared/protocol.h`](../shared/protocol.h).
@@ -93,6 +94,8 @@ From a byte on the bus to a pixel on the screen:
 5. `clock_face` or `widget_view` draws into the frame buffer and sends only the parts that changed to the display. A full screen takes about 25 ms, too long for 60 FPS.
 
 If no new data arrives, the screen keeps the last state.
+
+**A node that hangs restarts by itself** after at most 7 s. The master's repeats give it its state back. After 3 such restarts in a row the guard stays off until the next power-on, so that a broken firmware can still be replaced over the bus.
 
 **Start screen:**
 
