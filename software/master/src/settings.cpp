@@ -39,6 +39,11 @@ bool isSize(uint8_t width, uint8_t height) {
     return false;
 }
 
+bool isNight(const Night& n, uint8_t hour, uint8_t minute) {
+    const uint16_t now = hour * 60 + minute, from = n.fromHour * 60 + n.fromMinute, to = n.toHour * 60 + n.toMinute;
+    return from <= to ? now >= from && now < to : now >= from || now < to;
+}
+
 uint8_t brightnessToDuty(uint8_t pct) {
     if (pct > 100) pct = 100;
     const uint8_t duty = uint8_t(lroundf(powf(pct / 100.0f, 2.2f) * 255.0f));
@@ -78,6 +83,7 @@ constexpr const char* NVS_KEY_TRANSITIONS = "transitions";
 constexpr const char* NVS_KEY_CHOREOGRAPHIES = "choreos";   // 15 characters at most
 constexpr const char* NVS_KEY_KIND  = "kind";
 constexpr const char* NVS_KEY_LOOK  = "look";
+constexpr const char* NVS_KEY_NIGHT = "night";
 
 Preferences nvs;
 Values      current;
@@ -87,6 +93,8 @@ Transitions change;   // transitions()
 Choreographies dance; // choreographies()
 Kind        what;     // kind()
 Look        hands;    // look()
+Night       dark;     // night()
+bool        dim = false;    // setDimmed()
 mailbox::GridPos shift{};   // setView(). Not in Values: never stored
 uint16_t    changes = 0;   // revision()
 
@@ -108,14 +116,26 @@ bool valid(const Transitions& t) {
            t.durationS <= MAX_DURATION_S && valid(t.feel);
 }
 
+bool valid(const Dance& d) {
+    return d.durationS >= MIN_CHOREOGRAPHY_S && d.durationS <= MAX_CHOREOGRAPHY_S && d.holdS <= MAX_HOLD_S &&
+           valid(d.feel) && d.feel.speedUp + d.feel.brake <= ::choreographies::MAX_RAMPS_PCT;
+}
+
 bool valid(const Choreographies& c) {
-    return c.ticked != 0 && c.ticked < (1 << choreographies::COUNT) && c.durationS >= MIN_CHOREOGRAPHY_S &&
-           c.durationS <= MAX_CHOREOGRAPHY_S && c.holdS <= MAX_HOLD_S && valid(c.feel) &&
-           c.feel.speedUp + c.feel.brake <= ::choreographies::MAX_RAMPS_PCT;
+    for (const Dance& d : c.dances) {
+        if (!valid(d)) return false;
+    }
+    return c.ticked != 0 && c.ticked < (1 << choreographies::COUNT);
+}
+
+bool valid(const Night& n) {
+    return n.on <= 1 && n.calm <= 1 && n.fromHour < 24 && n.toHour < 24 && n.fromMinute < 60 && n.toMinute < 60 &&
+           n.brightnessPct <= 100 && (n.fromHour != n.toHour || n.fromMinute != n.toMinute);
 }
 
 bool valid(const Look& l) {
-    return l.lengthPct >= 30 && l.lengthPct <= 100 && l.width >= 2 && l.width <= 20;
+    return l.lengthPct >= 30 && l.lengthPct <= 100 && l.width >= 2 && l.width <= 20 &&
+           l.gradient <= color::GRADIENT_CENTRE;
 }
 
 // Loads one struct from its own key, or `fallback` if it is missing, has another
@@ -148,6 +168,7 @@ void writeMailbox() {
     mailbox::Settings s = toMailbox(current);
     s.viewX = shift.x;
     s.viewY = shift.y;
+    if (dim) s.display.brightness = brightnessToDuty(dark.brightnessPct);
     mailbox::setSettings(s);
 }
 
@@ -172,6 +193,7 @@ void begin() {
     dance   = load(NVS_KEY_CHOREOGRAPHIES, DEFAULT_CHOREOGRAPHIES);
     what    = nvs.getUChar(NVS_KEY_KIND, KIND_TRANSITIONS) == KIND_CHOREOGRAPHIES ? KIND_CHOREOGRAPHIES : KIND_TRANSITIONS;
     hands   = load(NVS_KEY_LOOK, DEFAULT_LOOK);
+    dark    = load(NVS_KEY_NIGHT, DEFAULT_NIGHT);
     if (!nvs.isKey(NVS_KEY_ZONE) || nvs.getString(NVS_KEY_ZONE, zone, sizeof(zone)) == 0 || !validZone(zone)) {
         strlcpy(zone, DEFAULT_TIME_ZONE, sizeof(zone));
     }
@@ -223,6 +245,19 @@ const Transitions& transitions()                        { return change; }
 
 Result      setLook(const Look& l) { return storeIfNew(NVS_KEY_LOOK, hands, l); }
 const Look& look()                 { return hands; }
+
+Result setNight(const Night& n) {
+    const Result r = storeIfNew(NVS_KEY_NIGHT, dark, n);
+    if (r == OK && dim) writeMailbox();
+    return r;
+}
+const Night& night() { return dark; }
+
+void setDimmed(bool dimmed) {
+    if (dimmed == dim) return;
+    dim = dimmed;
+    writeMailbox();
+}
 
 Result setView(mailbox::GridPos topLeft) {
     if (!onGrid(topLeft)) return ERR_RANGE;

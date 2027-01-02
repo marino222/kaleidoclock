@@ -63,6 +63,8 @@ function draw() {
   $("sayWifi").textContent = state.wifi === "connected" ? state.ssid : "Not connected";
   drawZone();
   drawRunning();
+  if (remembered("night") !== (state.night ? "1" : "0")) { remember("night", state.night ? "1" : "0"); setTheme(); }
+  $("nightNote").hidden = !(state.night && $("nightOn").checked);
 }
 
 function statusText() {
@@ -163,11 +165,20 @@ function openLive() {
   liveHeard = performance.now();
   live.addEventListener("look", e => {
     look = JSON.parse(e.data);
+    // Per dial the colors of the background and the hands, 4 hex digits each (RGB565)
+    const css = h => { const c = parseInt(h, 16); return "#" + [(c >> 11) * 255 / 31, (c >> 5 & 63) * 255 / 63, (c & 31) * 255 / 31].map(v => Math.round(v).toString(16).padStart(2, "0")).join(""); };
+    const all = look.colors.match(/.{4}/g).map(css);
+    look.backs = all.filter((_, i) => i % 2 === 0);
+    look.hands = all.filter((_, i) => i % 2);
     if (look.revision !== revision) loadSettings();      // another page, or USB, changed something
     from = to = [];
     showLook();
   });
   live.addEventListener("hands", e => takeHands(e.data));
+  live.addEventListener("move", e => {
+    const m = JSON.parse(e.data), list = lists[Motion.isDance(m.name) ? "choreographies" : "transitions"];
+    list.feel.run(m.name, m.time, m.at - STEP_MS, m.total);   // the picture is that late
+  });
   live.onerror = () => {
     $("clock").classList.add("old");
     if (live?.readyState !== EventSource.CLOSED) return;
@@ -198,7 +209,6 @@ function takeHands(text) {
   const next = text.match(/.{13}/g).map(d => d[0] === "-" ? null : {
     a: [0, 3, 6].map(i => parseInt(d.slice(i, i + 3), 16) / 10),
     l: [9, 11].map(i => parseInt(d.slice(i, i + 2), 16)) });
-  noticeMovement(next);
   from = to.length === next.length ? between(progress()) : next;
   to = next;
   stepStart = performance.now();
@@ -244,49 +254,38 @@ let editing = null;          // {width, height} while the arrangement is being s
 // grid is the one on the page, not yet the clock's.
 function showLook() {
   const grid = editing || look || { width: 8, height: 3 };   // before the first message: the usual clock
-  const plain = { back: "#000000", colors: ["#ffffff", "#ffffff"], lengths: [90, 90], widths: [10, 10] };
-  view.setLook({ ...(look || plain), width: grid.width, height: grid.height });
+  const count = grid.width * grid.height, { length, thick, backs, hands } = look || { length: 90, thick: 10, backs: ["#000000"], hands: ["#ffffff"] };
+  const fill = colors => Array.from({ length: count }, (_, i) => colors[i] || colors[0]);   // while a larger grid is chosen
+  view.setLook({ width: grid.width, height: grid.height, length, thick, backs: fill(backs), hands: fill(hands) });
   const other = !!look && (look.width !== 8 || look.height !== 3);
   $("sizeHint").hidden = !other;
   if (other) $("sizeHint").textContent = `No digits for ${look.width * look.height} displays yet. The hands end in a pattern.`;
 }
 
-// The dot on the diagram runs while the clock changes the minute. Play first
-// goes back one minute: that is not the movement.
-let lastChange = 0, moving = false, backFirst = false;
-function noticeMovement(next) {
-  const now = performance.now();
-  const same = to.length === next.length && next.every((d, i) => !d || !to[i] || d.a.every((a, k) => Math.abs(turn(a, to[i].a[k])) < .05));
-  if (!same) {
-    if (!moving && to.length === next.length) {
-      const left = 60 - Number(state?.time?.slice(17) || 0), { feel } = lists[played || $("kind").value];
-      if (backFirst && left > feel.get().duration + 2) backFirst = false;
-      else { backFirst = false; played = ""; feel.run(); }
-    }
-    moving = true;
-    lastChange = now;
-  } else if (now - lastChange > 300) moving = false;
-}
-
-// --- Light and dark: like the device, until the button says otherwise ---
+// --- Light and dark. Each browser remembers its own choice: light, dark, like the
+//     device, or like the clock: dark during the hours of its night mode ---
 
 const deviceDark = matchMedia("(prefers-color-scheme: dark)");
-function setTheme(wanted) {
-  const device = deviceDark.matches ? "dark" : "light";
-  try { wanted && wanted !== device ? localStorage.theme = wanted : wanted && localStorage.removeItem("theme"); } catch { /* not allowed on a sign-in page */ }
-  let saved;
-  try { saved = localStorage.theme; } catch { /* see above */ }
-  document.documentElement.dataset.theme = wanted || saved || device;
-  view.setTheme(document.documentElement.dataset.theme === "dark");
+const remembered = name => { try { return localStorage[name]; } catch { return undefined; } };   // not allowed on a sign-in page
+const remember = (name, value) => { try { localStorage[name] = value; } catch { /* see above */ } };
+const THEME_NOTES = { light: "", dark: "", device: "Light or dark as your phone or computer.",
+                      clock: "Dark between the two times above, also if the night mode is off." };
+function setTheme() {
+  const wanted = remembered("theme") || "device";
+  const dark = wanted === "dark" || (wanted === "device" && deviceDark.matches) || (wanted === "clock" && remembered("night") === "1");
+  $("pageTheme").value = wanted;
+  $("themeNote").textContent = THEME_NOTES[wanted];
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  view.setTheme(dark);
 }
-$("theme").onclick = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
-deviceDark.onchange = () => setTheme();
+$("pageTheme").onchange = () => { remember("theme", $("pageTheme").value); setTheme(); };
+deviceDark.onchange = setTheme;
 setTheme();
 
 // --- Panels. The address remembers the open one: /#display. So "back" on a
 //     phone closes it.
 
-const PANELS = ["movement", "look", "display", "arrange", "wifi", "developer"];
+const PANELS = ["movement", "look", "display", "night", "arrange", "wifi", "developer"];
 let shown = "";             // the open panel
 let cameFromClock = false;  // opened on this page: closing is one step back
 
@@ -315,7 +314,7 @@ function showPanel() {
   moving.finished.finally(() => { if (showPanel.last === moving) root.remove("moving"); });
 }
 addEventListener("hashchange", showPanel);
-for (const a of document.querySelectorAll('#stage a[href^="#"], #panel a[href^="#"]')) a.onclick = () => { cameFromClock = true; };
+for (const a of document.querySelectorAll('a[href^="#"]')) a.onclick = () => { cameFromClock = true; };
 
 function closePanel() {
   if (cameFromClock) { cameFromClock = false; history.back(); }
@@ -328,7 +327,7 @@ addEventListener("keydown", e => { if (e.key === "Escape" && shown) closePanel()
 // select stays and holds the value.
 for (const select of document.querySelectorAll(".choose")) {
   const box = document.createElement("div");
-  box.className = "choice";
+  box.className = select.className.replace("choose", "choice");
   box.setAttribute("role", "radiogroup");
   box.setAttribute("aria-label", select.getAttribute("aria-label"));
   for (const o of select.options) {
@@ -351,21 +350,39 @@ function showChoices() {
 
 // The two kinds of movement, each with its tiles and its curve (movement.js). The
 // page shows the kind that the clock uses. The keys are also the API's names.
-let played = "";            // the kind that plays next because of a press here
-const play = (kind, name) => { backFirst = true; played = kind; return send("/api/play", { name }, "Plays as soon as the hands rest."); };
+const play = name => send("/api/play", { name }, "Plays as soon as the hands rest.");
 function createList(kind, tilesBox, feelBox) {
   const path = "/api/" + kind;
   const list = { ticked: [] };     // names of the chosen ones
   list.tiles = createTiles($(tilesBox), kind, {
     onToggle: names => { list.ticked = names; send(path, { ticked: names.join(" ") }); },
-    onPlay: name => play(kind, name),
+    onPlay: name => { if (list.choose) list.choose(name); play(name); },
   });
-  list.feel = createFeel($(feelBox), kind, changed => { send(path, changed); list.tiles.feel(list.feel.get()); });
+  const feelOf = s => ({ duration: s.duration, hold: s.hold, speedup: s.speedup, brake: s.brake, ending: s.ending, size: s.size });
+  list.setTicked = s => { list.ticked = s.ticked.split(" "); list.tiles.set(list.ticked); };
+  if (kind === "transitions") {             // one feel for all of them
+    list.feel = createFeel($(feelBox), kind, changed => { send(path, changed); list.tiles.feel(list.feel.get()); });
+    list.set = s => { list.setTicked(s); list.feel.set(feelOf(s)); list.tiles.feel(list.feel.get()); };
+    return list;
+  }
+  // Every choreography has its own. #dance says which one the diagram shows.
+  const feels = {}, names = [...$("dance").options].map(o => o.value);
+  list.feel = createFeel($(feelBox), kind, changed => {
+    const name = $("dance").value;
+    Object.assign(feels[name], changed);
+    list.tiles.feel(feels[name], name);
+    send(path, { name, ...changed });
+  });
+  list.choose = name => { $("dance").value = name; showChoices(); list.feel.set(feels[name]); list.feel.show(name); };
+  $("dance").onchange = () => list.choose($("dance").value);
+  $("danceAll").onclick = async () => {
+    const { hold, ...rest } = list.feel.get();
+    if (await send(path, { hold, ...rest }, "All five move like this now.")) loadSettings();
+  };
   list.set = s => {
-    list.ticked = s.ticked.split(" ");
-    list.tiles.set(list.ticked);
-    list.feel.set({ duration: s.duration, hold: s.hold, speedup: s.speedup, brake: s.brake, ending: s.ending, size: s.size });
-    list.tiles.feel(list.feel.get());
+    list.setTicked(s);
+    for (const name of names) { feels[name] = feelOf(s[name]); list.tiles.feel(feels[name], name); }
+    list.choose($("dance").value);
   };
   return list;
 }
@@ -383,7 +400,7 @@ function showKind() {
 }
 $("kind").onchange = () => { showKind(); send("/api/kind", values("kind")); };
 
-const UNITS = { width: " px", length: " %", brightness: " %", speed: " °/s", deg1: "°", deg2: "°" };
+const UNITS = { width: " px", length: " %", brightness: " %", nightBright: " %", speed: " °/s", deg1: "°", deg2: "°" };
 const showValue = id => {
   const e = $(id);
   $(id + "Out").textContent = e.value + UNITS[id];
@@ -401,8 +418,13 @@ async function loadSettings() {
     revision = s.revision;
     lists.transitions.set(s);
     lists.choreographies.set(s.choreographies);
-    for (const id of ["kind", "style", "hands", "back", "width", "length",
+    for (const id of ["kind", "style", "hands", "hands2", "back", "back2", "gradient", "width", "length",
                       "brightness", "rotation", "vertical"]) $(id).value = s[id];
+    $("nightOn").checked = s.night.on;
+    $("nightFrom").value = s.night.from;
+    $("nightTo").value = s.night.to;
+    $("nightBright").value = s.night.brightness;
+    $("nightCalm").checked = s.night.calm;
     for (const id in UNITS) showValue(id);
     nameSides();
     $("row0last").value = s.row0last;
@@ -420,7 +442,10 @@ function sayValues() {
   const kind = $("kind").value, { ticked } = lists[kind];
   $("sayMovement").textContent = `${ticked.length} ${ticked.length === 1 ? kind.slice(0, -1).replace("ie", "y") : kind}`;
   $("sayLook").textContent = $("style").selectedOptions[0].text;
-  $("sayDisplay").textContent = `${$("brightness").value} %`;
+  $("sayDisplay").textContent = `${$("brightness").value} %` + ($("nightOn").checked ? `, night from ${$("nightFrom").value}` : "");
+  $("nightSay").textContent = $("nightOn").checked ? `Every night from ${$("nightFrom").value} until ${$("nightTo").value}, in the clock's local time.`
+    : "Darker and calmer during the hours you choose.";
+  $("nightBox").hidden = !$("nightOn").checked;
   $("styleNote").textContent = $("style").value === "closed"
     ? "A third hand closes the gaps in 3, 4, 6, 8 and 9. Unused dials go dark."
     : "Two hands per dial, as in a real clock. Some digits have a small gap.";
@@ -436,26 +461,57 @@ const values = (...ids) => Object.fromEntries(ids.map(id => [id, $(id).value]));
 
 $("style").onchange = () => send("/api/style", values("style"));
 // Only the changed value: this page may not know what another one has just set.
-for (const id of ["hands", "back", "width", "length"]) $(id).onchange = () => { markLook(); send("/api/look", values(id)); };
+for (const id of ["hands", "hands2", "back", "back2", "width", "length"]) $(id).onchange = () => { markLook(); send("/api/look", values(id)); };
+// The first time a gradient would end in the color it starts with: then it gets a visible end.
+$("gradient").onchange = () => {
+  const sent = ["gradient"];
+  if ($("gradient").value !== "none" && $("hands").value === $("hands2").value && $("back").value === $("back2").value) {
+    [$("hands2").value, $("back2").value] = ["#d3c1ff", $("back").value];
+    sent.push("hands2", "back2");
+  }
+  markLook();
+  send("/api/look", values(...sent));
+};
 
-// Finished colors: hands, background. Width and length stay as they are.
+// Finished colors: hands, background. With a gradient also its direction and the
+// two colors at its end. Width and length stay as they are.
 const LOOKS = [["Classic", "#ffffff", "#000000"], ["Sage", "#fffaf0", "#76967c"],
-               ["Lilac", "#3a2d5c", "#d9ccf2"], ["Apricot", "#ffc7a6", "#21120f"]];
-for (const [name, hands, back] of LOOKS) {
-  const b = document.createElement("button");
-  b.innerHTML = `<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="19" fill="${back}"/><path d="M20 4v16h16" stroke="${hands}"/></svg>${name}`;
+               ["Lilac", "#3a2d5c", "#d9ccf2"], ["Apricot", "#ffc7a6", "#21120f"],
+               ["Sunset", "#ffc49b", "#160f1c", "right", "#c9a6ff", "#160f1c"],
+               ["Aurora", "#b6f2d0", "#0b1420", "diagonal", "#a9c4ff", "#0b1420"],
+               ["Mist", "#2f3350", "#f6cfd8", "right", "#2f3350", "#c3d6f5"],
+               ["Meadow", "#24402f", "#f3ecc0", "diagonal", "#24402f", "#b5dcc0"]]
+  .map(([name, hands, back, gradient = "none", hands2 = hands, back2 = back]) => ({ name, hands, back, gradient, hands2, back2 }));
+LOOKS.forEach(({ name, ...look }, i) => {
+  const b = document.createElement("button"), sloped = look.gradient === "diagonal" ? 1 : 0;
+  const blend = (id, from, to) => `<linearGradient id="look-${id}${i}" gradientUnits="userSpaceOnUse" x1="4" y1="${sloped * 4}" x2="36" y2="${sloped * 36}"><stop stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient>`;
+  b.innerHTML = `<svg viewBox="0 0 40 40" aria-hidden="true">${blend("back", look.back, look.back2)}${blend("hand", look.hands, look.hands2)}<circle cx="20" cy="20" r="19" fill="url(#look-back${i})"/><path d="M6 20h14v-14M20 20l10 10" stroke="url(#look-hand${i})"/></svg>${name}`;
   b.setAttribute("role", "radio");
-  b.onclick = () => { $("hands").value = hands; $("back").value = back; markLook(); send("/api/look", { hands, back }); };
+  b.onclick = () => { for (const id in look) $(id).value = look[id]; showChoices(); markLook(); send("/api/look", look); };
   $("looks").append(b);
-}
+});
 
 // The clock stores 5 or 6 bits per color, so what comes back is a little different.
 function markLook() {
   const near = (a, b) => [1, 3, 5].every(i => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) < 8);
-  LOOKS.forEach(([, hands, back], i) =>
-    $("looks").children[i].setAttribute("aria-checked", near($("hands").value, hands) && near($("back").value, back)));
+  const shows = $("gradient").value;
+  const ids = shows === "none" ? ["hands", "back"] : ["hands", "back", "hands2", "back2"];
+  LOOKS.forEach((look, i) =>
+    $("looks").children[i].setAttribute("aria-checked", look.gradient === shows && ids.every(id => near($(id).value, look[id]))));
+  for (const e of document.querySelectorAll(".blend")) e.hidden = shows === "none";
 }
 for (const id of ["brightness", "rotation"]) $(id).onchange = () => send("/api/display", values(id));
+
+// --- Night ---
+
+const sendNight = (values, text) => send("/api/night", values, text);
+$("nightOn").onchange = () => sendNight({ on: +$("nightOn").checked });
+$("nightCalm").onchange = () => sendNight({ calm: +$("nightCalm").checked });
+$("nightBright").onchange = () => sendNight({ brightness: $("nightBright").value });
+for (const [id, name] of [["nightFrom", "from"], ["nightTo", "to"]]) $(id).onchange = () => {
+  if ($("nightFrom").value === $("nightTo").value) { note("The two times must differ.", true); loadSettings(); return; }
+  if ($(id).value) sendNight({ [name]: $(id).value });
+};
 
 // --- Arrangement in detail (Developer): what "first" and "last" mean depends on the direction ---
 
@@ -524,7 +580,7 @@ function tapped(i) {
   if (!look || !to.length) return;
   if (shown !== "developer") {
     const kind = $("kind").value, { ticked } = lists[kind];
-    if (ticked.length) play(kind, ticked[Math.floor(Math.random() * ticked.length)]);
+    if (ticked.length) lists[kind].tiles.play(ticked[Math.floor(Math.random() * ticked.length)]);
     return;
   }
   if (i < 0) return;

@@ -80,32 +80,49 @@ function turnOf(name, x, y) {
   return [0, x % 2 ? [-1, 1] : [1, -1], 2];
 }
 
-// All 24 dials at `now` ms. Every hand has the same speed: see choreographies.h.
-function dance(name, feel, from, to, toTime, now, durationMs, holdMs) {
+// When every hand turns to the time. Every hand has the same speed: see choreographies.h.
+function course(name, feel, to, toTime, durationMs, holdMs) {
   const goMs = Math.floor((durationMs - holdMs) * GO_SHARE), turnMs = durationMs - holdMs - goMs;
   const endMs = Math.floor(endingMs(feel, turnMs)), feelMs = turnMs - endMs;
   const rampMs = feelMs * (feel.speedup / 100 + brakeShare(feel)) / 2;
   let longest = 0;
-  const dials = from.map((_, i) => {
+  const dials = to.map((target, i) => {
     const x = i % 8, y = i >> 3, shape = figure(name, x, y), [lag, ways, turns] = turnOf(name, x, y);
-    const hands = [0, 1].map(k => {
-      const part = k ^ swapped(toTime, i), travel = travelFor(ways[part], turns, shape[part], to[i][k]);
+    return target.map((deg, k) => {
+      const part = k ^ swapped(toTime, i), travel = travelFor(ways[part], turns, shape[part], deg);
       const beyond = feel.ending === "swing" ? endingSize(feel, travel) : 0;
       longest = Math.max(longest, lag + Math.abs(travel) + beyond);
-      return { from: shape[part], travel, way: Math.abs(travel) + beyond };
+      return { from: shape[part], travel, lag, way: Math.abs(travel) + beyond };
     });
-    return { lag, hands };
   });
   const perMs = longest / (feelMs - rampMs);
-  return dials.map(({ lag, hands }, i) => hands.map((hand, k) => {
-    const ms = now - goMs - holdMs - Math.floor(lag / perMs);
+  for (const h of dials.flat()) {
+    h.startMs = goMs + holdMs + Math.floor(h.lag / perMs);
+    h.ownMs = Math.floor(h.way / perMs + rampMs) + endMs;
+  }
+  return { goMs, feelMs, dials };
+}
+
+// All 24 dials at `now` ms.
+function dance(name, feel, from, to, toTime, now, durationMs, holdMs) {
+  const { goMs, feelMs, dials } = course(name, feel, to, toTime, durationMs, holdMs);
+  return dials.map((hands, i) => hands.map((hand, k) => {
+    const ms = now - hand.startMs;
     if (ms < 0) {
       const travel = travelFor(0, 0, from[i][k], hand.from);
       return wrap(from[i][k] + travel * stepper(Math.min(1, now / goMs), travel));
     }
-    const ownMs = Math.floor(hand.way / perMs + rampMs) + endMs;
-    return wrap(withFeel(feel, false, 0, hand.travel, 0, hand.from, to[i][k], ms, ownMs, feelMs));
+    return wrap(withFeel(feel, false, 0, hand.travel, 0, hand.from, to[i][k], ms, hand.ownMs, feelMs));
   }));
+}
+
+// Who moves from when to when, in ms of the whole movement: [start, duration], each
+// one once. For the dots on the diagram.
+function spans(name, feel, toTime, durationMs, holdMs) {
+  const all = DANCES.includes(name)
+    ? course(name, feel, digits(toTime), toTime, durationMs, holdMs).dials.flat().map(h => [h.startMs, h.ownMs])
+    : Array.from({ length: 24 }, (_, i) => { const p = plan(name, i % 8, i >> 3, durationMs); return [p.start, p.ms]; });
+  return [...new Map(all.map(s => [s.map(ms => Math.round(ms / 20)).join(), s])).values()];
 }
 
 // clock_animator.cpp: curves and endings
@@ -197,7 +214,7 @@ function angles(name, feel, fromTime, toTime, x01, durationMs, holdMs) {
   });
 }
 
-const motion = { digits, figure, swapped, waveOrder, lineShift, plan, feelWay, endingMs, endingAt, angles };
+const motion = { digits, figure, swapped, waveOrder, lineShift, plan, feelWay, endingMs, endingAt, angles, spans, isDance: name => DANCES.includes(name) };
 
 // --- How the hands move ---
 
@@ -263,6 +280,8 @@ function createFeel(root, kind, onChange) {
   let later = {};                 // what set() brought meanwhile
   let low = 0, high = 1;          // speeds at the bottom and the top of the diagram
   let frame = 0;
+  let running = null;             // {name, time, from, total}: what the clock does now
+  let shownName = "";             // the choreography on the diagram. "": the diagram is for all
 
   const styles = choice("Finished styles", STYLES.map(([name]) => [name, name]),
                         name => { change(STYLES.find(s => s[0] === name)[1]); commit(); });
@@ -277,8 +296,8 @@ function createFeel(root, kind, onChange) {
   const [area, zero, line] = svg.children;
   const handle = label => element("div", { class: "mv-handle", role: "slider", tabindex: 0, "aria-label": label });
   const handles = { speedup: handle("Speeding up"), brake: handle("Braking") };
-  const dot = element("div", { class: "mv-dot", hidden: "" });
-  const plot = element("div", { class: "mv-plot" }, svg, dot, handles.speedup, handles.brake);
+  const dots = element("div", { class: "mv-dots" });
+  const plot = element("div", { class: "mv-plot" }, svg, dots, handles.speedup, handles.brake);
   const upText = element("span", {}), brakeText = element("span", {});
   const end = element("span", {});
   const chart = element("div", { class: "mv-chart" },
@@ -425,21 +444,47 @@ function createFeel(root, kind, onChange) {
       if (held || before) { Object.assign(later, values); return; }
       Object.assign(v, values);
       paint();
+      follow();
     },
     get: () => ({ ...v }),
-    // The dot follows a movement that starts now.
-    run() {
-      cancelAnimationFrame(frame);
-      const from = performance.now(), total = turnMs(v), before = v.duration * 1000 - total;
-      const move = now => {
-        const at = now - from - before, p = at / total;
-        dot.hidden = p < 0 || p >= 1;
-        if (!dot.hidden) place(dot, at, speed(v, total, Math.min(at, total - 0.01)));
-        if (p < 1) frame = requestAnimationFrame(move);
-      };
-      move(from);
-    },
+    // The diagram is for this choreography now.
+    show(name) { shownName = name; follow(); },
+    // The clock makes a movement to `time`. It is at `at` of `total` ms.
+    run(name, time, at, total) { running = { name, time, from: performance.now() - at, total }; follow(); },
   };
+
+  // One dot per hand, or per group of hands that move at the same time. Each one is
+  // where its hand is now: speeding up, turning evenly, braking or in the ending.
+  function follow() {
+    cancelAnimationFrame(frame);
+    dots.replaceChildren();
+    if (!running || (shownName && running.name !== shownName)) return;
+    const { name, time, from, total } = running;
+    const shape = { ...v, duration: total / 1000 }, whole = turnMs(shape), end = endingMs(shape, whole);
+    const list = motion.spans(name, shape, time, total, v.hold * 1000);
+    const marks = list.map(() => element("div", { class: "mv-dot", hidden: "" }));
+    dots.append(...marks);
+    const move = now => {
+      const at = now - from;
+      if (at >= total) { dots.replaceChildren(); return; }
+      list.forEach(([start, own], i) => {
+        // Transitions with a wave: each dial does the whole curve in its own, shorter time.
+        // Choreographies: speeding up and braking take as long for everyone.
+        const ms = at - start, dances = !!shownName, way = own - endingMs(shape, own);
+        marks[i].hidden = ms < 0 || ms >= own;
+        if (marks[i].hidden) return;
+        let on = ms / own * whole;
+        if (dances) {
+          const up = (whole - end) * v.speedup / 100, rest = (whole - end) * (1 - brakeShare(v)), ownRest = own - (whole - rest);
+          on = ms < up ? ms : ms >= ownRest ? ms + whole - own : up + (ms - up) / (ownRest - up) * (rest - up);
+        } else if (end) on = ms < way ? ms / way * (whole - end) : whole - end + (ms - way) / (own - way) * end;
+        on *= turnMs(v) / whole;
+        place(marks[i], on, speed(v, turnMs(v), Math.min(on, turnMs(v) - 0.01)));
+      });
+      frame = requestAnimationFrame(move);
+    };
+    move(performance.now());
+  }
 }
 
 // --- Which ones: a moving picture of each ---
@@ -492,7 +537,7 @@ function draw(canvas, dials) {
 
 function createTiles(root, kind, { onToggle, onPlay }) {
   const MOVE_MS = kind === "choreographies" ? 14000 : 3500;
-  let feel = { speedup: 10, brake: 10, ending: "smooth", size: 6 };
+  const plain = { speedup: 10, brake: 10, ending: "smooth", size: 6 };
   let on = false, frame = 0, drawn = 0, epoch = performance.now();
 
   const tiles = TILES[kind].map(([name, title]) => {
@@ -502,7 +547,7 @@ function createTiles(root, kind, { onToggle, onPlay }) {
     const play = element("button", { type: "button", class: "mv-play", "aria-label": `Play ${title}` });
     play.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>';
     const box = element("div", { class: "mv-tile" }, pick, play);
-    const tile = { name, canvas, pick, box, seen: false, played: 0 };
+    const tile = { name, feel: plain, canvas, pick, box, seen: false, played: 0 };
     pick.onclick = () => {
       const included = t => t.pick.getAttribute("aria-pressed") === "true";
       if (included(tile) && tiles.filter(included).length === 1) {    // the last one stays
@@ -515,7 +560,7 @@ function createTiles(root, kind, { onToggle, onPlay }) {
       onToggle(tiles.filter(included).map(t => t.name));
     };
     box.onanimationend = () => box.classList.remove("mv-no");
-    play.onclick = () => {
+    tile.play = play.onclick = () => {
       if (calm()) { tile.played = performance.now(); start(); }
       onPlay(name);
     };
@@ -534,7 +579,7 @@ function createTiles(root, kind, { onToggle, onPlay }) {
       x = (now - tile.played) / MOVE_MS;
       if (x >= 1) { tile.played = 0; x = .24; }
     }
-    draw(tile.canvas, angles(tile.name, feel, clockTime(minute), clockTime(minute + 1), clamp(x, 0, 1), MOVE_MS, HOLD_MS));
+    draw(tile.canvas, angles(tile.name, tile.feel, clockTime(minute), clockTime(minute + 1), clamp(x, 0, 1), MOVE_MS, HOLD_MS));
   }
 
   const running = () => on && !document.hidden && tiles.some(t => t.seen && (!calm() || t.played));
@@ -573,9 +618,10 @@ function createTiles(root, kind, { onToggle, onPlay }) {
 
   return {
     set(names) { for (const t of tiles) t.pick.setAttribute("aria-pressed", names.includes(t.name)); },
-    feel(values) {
-      const { speedup, brake, ending, size } = { ...feel, ...values };
-      feel = { speedup, brake, ending, size };
+    play(name) { tiles.find(t => t.name === name).play(); },
+    // name: only for this one
+    feel({ speedup, brake, ending, size }, name) {
+      for (const t of tiles) if (!name || t.name === name) t.feel = { speedup, brake, ending, size };
       tiles.filter(t => t.seen).forEach(still);
     },
     show(show) { on = show; start(); },

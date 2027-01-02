@@ -3,7 +3,9 @@
 #include <math.h>
 #include <string.h>
 #include <Arduino.h>
+#include "color.h"
 #include "digits.h"
+#include "night_mode.h"
 #include "settings.h"
 #include "time_source.h"
 #include "transitions.h"
@@ -45,9 +47,8 @@ mailbox::Curve moveCurve = mailbox::CURVE_LINEAR;
 
 settings::DigitStyle style = settings::STYLE_MECHANICAL;   // the style of the hands now
 
-// The look every node gets. Both hands are equal, so the lines of a digit run
-// on from dial to dial.
-protocol::ClockInitData nodeLook;
+settings::Look look{};      // the look the nodes have now
+Movement       latest{};    // movement()
 
 // The time the hands show or are on their way to.
 bool    hasTarget    = false;
@@ -74,6 +75,9 @@ choreographies::Choreography lastChoreography = choreographies::COUNT;
 Way                          wanted           = DIRECT;                  // by play(), if hasWanted
 bool                    hasWanted = false;
 bool                    isBack    = false;   // play() has shown the minute before
+Way                     upcoming  = DIRECT;  // the next minute change, if hasUpcoming
+bool                    hasUpcoming = false;
+bool                    isShort     = false;   // upcoming is DIRECT, because play() left no time for more
 uint32_t                restsAtMs = 0;       // when the current movement ends
 
 bool     spinning   = false;
@@ -140,11 +144,8 @@ void spin() {
 
 // The user's look for the nodes. True if it changed.
 bool readLook() {
-    const settings::Look& l = settings::look();
-    const protocol::ClockInitData now = {l.handColor, l.handColor, l.backColor,
-                                         l.lengthPct, l.lengthPct, l.width, l.width};
-    if (memcmp(&now, &nodeLook, sizeof(now)) == 0) return false;
-    nodeLook = now;
+    if (memcmp(&settings::look(), &look, sizeof(look)) == 0) return false;   // no padding
+    look = settings::look();
     return true;
 }
 
@@ -153,7 +154,7 @@ bool readLook() {
 void writeLook() {
     for (uint8_t y = 0; y < gridHeight; y++) {
         for (uint8_t x = 0; x < gridWidth; x++) {
-            if (!mailbox::showsWidget({x, y})) mailbox::setClockInit({x, y}, nodeLook);
+            if (!mailbox::showsWidget({x, y})) mailbox::setClockInit({x, y}, lookAt({x, y}));
         }
     }
 }
@@ -234,7 +235,8 @@ void buildTime(uint8_t hour, uint8_t minute, Way way, uint32_t ms, bool brake) {
     const auto     transition   = transitions::Transition(way.number);
     const auto     choreography = choreographies::Choreography(way.number);
     memset(&motion, 0, sizeof(motion));
-    motion.feel = way.isChoreography ? settings::choreographies().feel : settings::transitions().feel;
+    const settings::Dance& dance = settings::choreographies().dances[way.isChoreography ? way.number : 0];
+    motion.feel = way.isChoreography ? dance.feel : settings::transitions().feel;
     memcpy(motion.lineDeg, transitions::LINE_DEG, sizeof(motion.lineDeg));
 
     choreographies::Course course{};
@@ -244,7 +246,7 @@ void buildTime(uint8_t hour, uint8_t minute, Way way, uint32_t ms, bool brake) {
             longest = fmaxf(longest, choreographies::longestWay(choreography, {x, y}, gridWidth, gridHeight,
                                                                 targetAt(hour, minute, {x, y}), motion.feel));
         });
-        course        = choreographies::course(longest, ms, settings::choreographies().holdS * 1000, motion.feel);
+        course        = choreographies::course(longest, ms, dance.holdS * 1000, motion.feel);
         motion.feelMs = course.feelMs;
     }
     forEachPosition([&](uint8_t x, uint8_t y, mailbox::HandMotion* hands) {
@@ -275,39 +277,60 @@ void buildTime(uint8_t hour, uint8_t minute, Way way, uint32_t ms, bool brake) {
     onDials   = {true, hour, minute};
 }
 
-// How long a minute change takes: with `wanted`, or with what the settings say.
-uint32_t changeMs() {
-    const bool choreography = hasWanted ? wanted.isChoreography : settings::kind() == settings::KIND_CHOREOGRAPHIES;
-    return (choreography ? settings::choreographies().durationS : settings::transitions().durationS) * 1000;
+uint32_t durationOf(Way way) {
+    return (way.isChoreography ? settings::choreographies().dances[way.number].durationS : settings::transitions().durationS) * 1000;
 }
 
-// The way for the next minute change.
-Way pickWay() {
-    if (hasWanted) return wanted;
+// True if the settings still allow the way.
+bool isAllowed(Way way) {
+    const bool choreography = settings::kind() == settings::KIND_CHOREOGRAPHIES;
+    return way.isChoreography == choreography &&
+           ((choreography ? settings::choreographies().ticked : settings::transitions().ticked) >> way.number & 1);
+}
+
+// The way for the next minute change. Picked long before it: every choreography
+// has its own duration, so the way decides when the change begins.
+Way nextWay() {
+    if (isShort || night_mode::isCalm()) return DIRECT;
+    if (hasUpcoming && isAllowed(upcoming)) return upcoming;
     if (settings::kind() == settings::KIND_CHOREOGRAPHIES) {
         lastChoreography = choreographies::pick(settings::choreographies().ticked, lastChoreography, esp_random());
-        return {true, lastChoreography};
+        upcoming = {true, lastChoreography};
+    } else {
+        lastTransition = transitions::pick(settings::transitions().ticked, lastTransition, esp_random());
+        upcoming = {false, lastTransition};
     }
-    lastTransition = transitions::pick(settings::transitions().ticked, lastTransition, esp_random());
-    return {false, lastTransition};
+    hasUpcoming = true;
+    return upcoming;
+}
+
+// A minute change: buildTime(), and movement() tells about it.
+void change(Way way, uint32_t ms, bool brake) {
+    buildTime(targetHour, targetMinute, way, ms, brake);
+    latest = {uint16_t(latest.id + 1),
+              way.isChoreography ? choreographies::name(choreographies::Choreography(way.number))
+                                 : transitions::name(transitions::Transition(way.number)),
+              targetHour, targetMinute, restsAtMs - ms, ms};
 }
 
 bool rests() { return int32_t(millis() - restsAtMs) >= 0; }
 
 // play() without waiting for the next minute: back to the minute before, then
-// forward again with the wanted transition. Only if all of it ends before the
-// next minute change begins in `freeMs`. Otherwise the minute change takes it.
-void replay(uint32_t freeMs, uint32_t durationMs) {
+// forward again with the wanted way. Only if the next minute change, which ends
+// in `leftMs`, still has time for a short transition. Otherwise it takes this one.
+void replay(uint32_t leftMs, uint32_t durationMs) {
     if (!rests()) return;
     if (!isBack) {
-        if (freeMs < REPLAY_BACK_MS + REPLAY_REST_MS + durationMs) return;
+        const uint32_t neededMs = REPLAY_BACK_MS + REPLAY_REST_MS + durationMs;
+        if (leftMs < neededMs + durationOf(DIRECT)) return;
+        isShort = leftMs < neededMs + durationOf(nextWay());
         const uint16_t before = (targetHour * 60 + targetMinute + 24 * 60 - 1) % (24 * 60);
         buildTime(before / 60, before % 60, DIRECT, REPLAY_BACK_MS, false);
         restsAtMs += REPLAY_REST_MS;
         isBack = true;
         return;
     }
-    buildTime(targetHour, targetMinute, wanted, durationMs, false);
+    change(wanted, durationMs, false);
     isBack    = false;
     hasWanted = false;
 }
@@ -321,7 +344,8 @@ void followTime(bool brake) {
     // Time unknown: the hands rest
     if (!time_source::nextMinute(&next, &minuteAt) || !time_source::now(&now)) return;
 
-    const uint32_t durationMs = changeMs();
+    Way            way        = hasWanted ? wanted : nextWay();
+    const uint32_t durationMs = durationOf(way);
     const int32_t  leftMs     = int32_t(minuteAt - millis());
     // Already on the way to the next minute: a shorter duration doesn't call the hands back.
     const bool     underWay   = hasTarget && next.hour == targetHour && next.minute == targetMinute &&
@@ -330,7 +354,7 @@ void followTime(bool brake) {
     const time_source::LocalTime& want = changing ? next : now;
 
     if (hasTarget && want.hour == targetHour && want.minute == targetMinute) {
-        if (hasWanted && !changing) replay(leftMs - durationMs, durationMs);
+        if (hasWanted && !changing) replay(leftMs, durationMs);
         return;
     }
     // One minute further, as usual? Anything else is a jump.
@@ -340,15 +364,16 @@ void followTime(bool brake) {
     targetHour   = want.hour;
     targetMinute = want.minute;
     if (!oneStep) {
+        isShort = false;
         const uint32_t ms = changing && leftMs > int32_t(JUMP_MS) ? leftMs : JUMP_MS;
         buildTime(targetHour, targetMinute, DIRECT, ms, brake);
         return;
     }
     // A choreography that was switched on too late for this minute would have to rush.
-    Way way = pickWay();
     if (way.isChoreography && leftMs < int32_t(durationMs * 9 / 10)) way = DIRECT;
-    else hasWanted = false;
-    buildTime(targetHour, targetMinute, way, leftMs > int32_t(SHORTEST_MS) ? leftMs : SHORTEST_MS, brake);
+    else hasWanted = hasUpcoming = false;
+    isShort = false;
+    change(way, leftMs > int32_t(SHORTEST_MS) ? leftMs : SHORTEST_MS, brake);
 }
 
 // True while the wave turns the hands: the next motion has to brake first.
@@ -380,7 +405,15 @@ void begin() {
     writeLook();
 }
 
-const protocol::ClockInitData& look() { return nodeLook; }
+// Both hands are equal, so the lines of a digit run on from dial to dial.
+protocol::ClockInitData lookAt(mailbox::GridPos pos) {
+    const settings::Look& l = look;
+    const uint16_t hands = color::at(l.gradient, l.handColor, l.handColor2, pos.x, pos.y, gridWidth, gridHeight);
+    const uint16_t back  = color::at(l.gradient, l.backColor, l.backColor2, pos.x, pos.y, gridWidth, gridHeight);
+    return {hands, hands, back, l.lengthPct, l.lengthPct, l.width, l.width};
+}
+
+const Movement& movement() { return latest; }
 
 void poll() {
     const bool resized  = readGridSize();
@@ -423,7 +456,7 @@ const char* test() { return running == RUNNING_WAVE ? "wave" : running == RUNNIN
 
 bool clockAt(mailbox::GridPos pos) {
     if (!settings::onGrid(pos)) return false;
-    mailbox::setClockInit(pos, nodeLook);
+    mailbox::setClockInit(pos, lookAt(pos));
     return true;
 }
 

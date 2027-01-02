@@ -11,6 +11,8 @@ The firmware of the master: an ESP32-S3 that decides what the whole array shows 
 - [Wi-Fi and time](#wi-fi-and-time)
 - [Web page](#web-page)
 - [Showing the time](#showing-the-time)
+- [Look](#look)
+- [Night mode](#night-mode)
 - [Firmware update of the slaves](#firmware-update-of-the-slaves)
 - [USB commands](#usb-commands)
 - [Build and flash](#build-and-flash)
@@ -78,6 +80,9 @@ flowchart LR
   choreographies --> clock_engine
   wifi_link --> notice
   time_source --> notice
+  sysclock --> night_mode
+  night_mode -- dimmed --> settings
+  night_mode -- calm --> clock_engine
   notice -- hints --> widget_engine
   settings --> mailbox[(mailbox)]
   clock_engine -- motion --> mailbox
@@ -111,7 +116,7 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `http_server` | The ESP32's web server, but up to 5 connections at once. A silent one doesn't hold up the others | 0 | ✅ |
 | `web_ui` | Serves the web page, the Wi-Fi setup and the time zone | 0 | ✅ |
 | `web_api` | What the page can read and set: movements, look, display, arrangement, tests. Calls the same functions as `usb_cmd` | 0 | ✅ |
-| `replica` | Sends the finished angles to every open web page (at most two), 20 times per second. The page draws the whole clock from them, live | 0 | ✅ |
+| `replica` | Sends the finished angles to every open web page (at most two), 20 times per second. The page draws the whole clock from them, live. Also says when a movement starts | 0 | ✅ |
 | `master_update` | Writes a new master firmware into the unused firmware slot and switches to it | 0 | ✅ |
 | `web/` | The page, see [Web page](#web-page) | – | ✅ |
 | `tools/gzip_web.py` | Makes one compressed file out of `web/` before every build | – | ✅ |
@@ -119,12 +124,13 @@ Each module is a `.h`/`.cpp` pair. The header is its interface.
 | `wifi_link` | Joins the home network. Opens its own access point for the setup if that fails. Keeps the passwords | 0 | ✅ |
 | `time_source` | Sets the system clock via NTP, with the time zone | 0 | ✅ |
 | `notice` | Decides what is on the displays besides the clock: ring, QR code, "No Wi-Fi", "No time", the numbers for the arrangement | 0 | ✅ |
-| `settings` | The user's settings: layout, orientation, rotation, brightness, repeat period, time zone, digit style, movements, look of the hands. Loads them from NVS at boot, stores every change at once | 0 | ✅ |
+| `night_mode` | Compares the local time with the hours of the night: darker displays, calm movement | 0 | ✅ |
+| `settings` | The user's settings: layout, orientation, rotation, brightness, repeat period, time zone, digit style, movements, look of the hands, night. Loads them from NVS at boot, stores every change at once | 0 | ✅ |
 | `clock_engine` | Clock mode: decides **what** the hands do and **when**, and writes it as a motion into the mailbox, plus the clock look of every node. Shows the time. `move` and the wave are for tests | 0 | ✅ |
 | `digits` | The shapes of the digits: where the hands of a dial point | 0 | ✅ |
 | `transitions` | The seven ways from one time to the next, as a motion per dial | 0 | ✅ |
 | `choreographies` | The five choreographies: a figure, then the way to the time, as a motion per dial | 0 | ✅ |
-| `color` | `ffa500` ↔ RGB565, the color format of the displays | 0 | ✅ |
+| `color` | `ffa500` ↔ RGB565, the color format of the displays. The colors of a gradient | 0 | ✅ |
 | `widget_engine` | Widget mode: builds the widget of one node: elements, where they sit on the display, fonts, texts | 0 | ✅ |
 | `mailbox` | Hand-over between the cores. Holds state, not messages | both | ✅ |
 | `clock_animator` | Clock mode: computes **where** every hand is **now** and how visible, from the motion. Holds the last position when a motion ends | 1 | ✅ |
@@ -224,7 +230,9 @@ Plain JavaScript without a library. The browser keeps the page and only loads it
 | `start.js` | The guide for a new clock |
 | `zones.js` | Time zone table |
 
-- **Finished colors** (Classic, Sage, Lilac, Apricot) are a list in `app.js`. The clock only stores the two colors.
+- **Finished colors** (Classic to Meadow) are a list in `app.js`. The clock only stores the colors and the direction of the gradient.
+- **The dots on the speed diagram are the real hands.** The clock sends the start of every movement. The page then computes for each hand where it is on the curve.
+- **Light or dark** is stored in the browser: light, dark, like the device, or like the clock (dark at night).
 - **Only changed values are sent.** Two open pages don't overwrite each other.
 - **`movement.js` repeats the math of `clock_animator`, `transitions` and `choreographies`** for the previews. A change there needs the same change here.
 
@@ -274,13 +282,26 @@ The hands form a figure, pause, then turn to the new time. They end exactly on i
 | `loom` | Horizontal lines | Hands against each other, the lower half mirrored |
 | `star` | Diagonals that meet in stars | Hands against each other, two extra turns |
 
-They have a feel of their own: duration of the whole (12 to 45 s), pause on the figure (0 to 5 s), and the same curve and ending as above for the way to the time. Speeding up and braking together take 50 % at most. The way to the figure takes 22 % of the time without the pause.
+Each one has its own timing and feel: duration of the whole (12 to 45 s), pause on the figure (0 to 5 s), and the same curve and ending as above for the way to the time. Speeding up and braking together take 50 % at most. The way to the figure takes 22 % of the time without the pause.
 
 **All hands turn equally fast.** Both hands of a dial keep their angle to each other, or mirror each other, until the one with the shorter way stops. Don't give both the same duration instead: then they drift apart. `course()` picks the speed, so that the last hand arrives at second 0.
 
-The figures, the directions and the delays come from [clockclock24-replica](https://github.com/Vallasc/clockclock24-replica) (GPL-3.0). The default of 35 s is about the speed there.
+The figures, the directions and the delays come from [clockclock24-replica](https://github.com/Vallasc/clockclock24-replica) (GPL-3.0). The defaults are about the speed there: 35 s, and 45 s for `star` with its extra turn.
 
 To test on the 2x2: `view 6 0` moves it from the top left corner to the last digit.
+
+## Look
+
+Both hands of a display have one color. A gradient runs across the whole clock, for the hands and the background: from the left to the right, down, diagonal, or from the centre outwards. Every display still has a single color, so the slaves need nothing new.
+
+## Night mode
+
+From one time of day until another, in the clock's local time:
+
+- The displays use their own brightness for the night, 0 to 100 %. 0 % turns them off.
+- Calm movement (optional): only `direct`, also if choreographies are chosen.
+
+While the time is unknown it is day. So the setup is always readable.
 
 ## Firmware update of the slaves
 
@@ -315,9 +336,11 @@ One line per command, one reply line. Every setting is stored in NVS at once. Th
 | `transitions turn line` | Which transitions may run. Only one: always that one |
 | `change 8 40 40 swing 10` | Duration in s, speeding up and braking in % of it (at most 100 together), ending `smooth`, `swing` or `bounce`, its size in degrees |
 | `choreographies waves star` | Which choreographies may run |
-| `dance 35 1 15 15 smooth 10` | Duration and pause in s, then as in `change`, but speeding up and braking at most 50 together |
+| `dance waves 35 1 15 15 smooth 10` | Timing of one choreography, or of `all`: duration and pause in s, then as in `change`, but speeding up and braking at most 50 together |
 | `play line` | Shows a transition or a choreography now: back one minute, then forward again |
-| `look ffffff 000000 90 10` | Color of the hands and the background, length in %, width in px |
+| `look ffffff 000000 90 10` | Color of the hands and the background, length in %, width in px. Ends a gradient |
+| `gradient right c9a6ff 160f1c` | From the colors of `look` to these two: `right`, `down`, `diagonal`, `centre`. Or `gradient none` |
+| `night 22:00 07:00 10 1` | Night mode: from, until, brightness in %, 1 = calm movement. `night off`, `night on` |
 | `view 6 0` | Development: a small array shows another part of a large grid, here from x = 6, y = 0 on. Not stored |
 | `wifi "name" "password"` | Joins this Wi-Fi. Open network: `""` |
 | `forget` | Erases the stored Wi-Fi and opens the access point |

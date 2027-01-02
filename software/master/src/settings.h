@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include "choreographies.h"
+#include "color.h"
 #include "mailbox.h"
 #include "transitions.h"
 
@@ -103,30 +104,55 @@ constexpr Transitions DEFAULT_TRANSITIONS = {(1 << transitions::COUNT) - 1, 8,
 Result             setTransitions(const Transitions& transitions);
 const Transitions& transitions();
 
-// The choreographies. As above, with their own feel.
-struct Choreographies {
-    uint8_t       ticked;       // bit n = choreographies::Choreography n
+// The choreographies. Each one has its own timing and feel.
+struct Dance {
     uint8_t       durationS;    // MIN..MAX_CHOREOGRAPHY_S, for all of it
     uint8_t       holdS;        // 0..MAX_HOLD_S of it: how long the figure stands
     mailbox::Feel feel;         // for the turn to the time. speedUp + brake <= MAX_RAMPS_PCT
 };
+struct Choreographies {
+    uint8_t ticked;                              // bit n = choreographies::Choreography n
+    Dance   dances[choreographies::COUNT];       // by choreographies::Choreography
+};
 constexpr uint8_t        MIN_CHOREOGRAPHY_S = 12, MAX_CHOREOGRAPHY_S = 45, MAX_HOLD_S = 5;
-constexpr Choreographies DEFAULT_CHOREOGRAPHIES = {(1 << choreographies::COUNT) - 1, 35, 1,     // about the replica's speed
-                                                   {15, 15, mailbox::ENDING_SMOOTH, 10}};
+// About the replica's speed. There, only Star takes longer: it turns once more.
+constexpr Dance          DEFAULT_DANCE = {35, 1, {15, 15, mailbox::ENDING_SMOOTH, 10}};
+constexpr Dance          DEFAULT_STAR  = {45, 1, {15, 15, mailbox::ENDING_SMOOTH, 10}};
+constexpr Choreographies DEFAULT_CHOREOGRAPHIES = {(1 << choreographies::COUNT) - 1,
+                                                   {DEFAULT_DANCE, DEFAULT_DANCE, DEFAULT_DANCE, DEFAULT_DANCE, DEFAULT_STAR}};
 Result                setChoreographies(const Choreographies& choreographies);
 const Choreographies& choreographies();
 
-// How the hands look, the same for all of them. Own NVS key, not for core 1.
-// clock_engine notices a change.
+// How the hands look. Both hands of a display are equal. Own NVS key, not for
+// core 1. clock_engine notices a change.
 struct Look {
-    uint16_t handColor;         // RGB565, as in protocol::ClockInitData
-    uint16_t backColor;
-    uint8_t  lengthPct;         // 30..100 % of the face radius
-    uint8_t  width;             // 2..20 px
+    uint16_t        handColor;      // RGB565, as in protocol::ClockInitData
+    uint16_t        handColor2;     // where the gradient ends. Without one it is not used
+    uint16_t        backColor;
+    uint16_t        backColor2;
+    color::Gradient gradient;       // across the whole clock, for hands and background
+    uint8_t         lengthPct;      // 30..100 % of the face radius
+    uint8_t         width;          // 2..20 px
 };
-constexpr Look DEFAULT_LOOK = {0xFFFF, 0x0000, 90, 10};
+constexpr Look DEFAULT_LOOK = {0xFFFF, 0xFFFF, 0x0000, 0x0000, color::GRADIENT_NONE, 90, 10};
 Result      setLook(const Look& look);
 const Look& look();
+
+// The night mode (night_mode.h). Own NVS key.
+struct Night {
+    uint8_t on;                     // 0 or 1
+    uint8_t fromHour, fromMinute;   // local time. May be later than the end: over midnight
+    uint8_t toHour, toMinute;       // not the same as the start
+    uint8_t brightnessPct;          // 0..100, 0 = displays off
+    uint8_t calm;                   // 1 = only the direct transition
+};
+constexpr Night DEFAULT_NIGHT = {0, 22, 0, 7, 0, 10, 1};
+Result       setNight(const Night& night);
+const Night& night();
+
+// true: the displays use the brightness of the night. Not stored. Only night_mode
+// calls this.
+void setDimmed(bool dimmed);
 
 // Counts up with every change of a setting, whoever made it. So an open page
 // notices that another one changed something.
@@ -146,6 +172,9 @@ Result gridSize(const uint8_t* rowLengths, uint8_t rowCount, bool rowsVertical,
 // The sizes a clock can have: 8 x 3 (24 nodes), 6 x 8 (48), 12 x 6 and 6 x 12
 // (72), as the ones Humans since 1982 build. Only 8 x 3 has digits (digits.h).
 bool isSize(uint8_t width, uint8_t height);
+
+// True from the start of the night until just before its end.
+bool isNight(const Night& night, uint8_t hour, uint8_t minute);
 
 // Brightness in % -> PWM duty 0..255, with gamma 2.2 as in the backlight test
 // (phase 5.1), so equal steps in % look like equal steps to the eye.

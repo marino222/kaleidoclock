@@ -245,12 +245,20 @@ void cmdChoreographies() {
     reply(settings::setChoreographies(c));
 }
 
-// dance <seconds> <seconds of pause> <feel>
+// dance <name or all> <seconds> <seconds of pause> <feel>
 void cmdDance() {
     settings::Choreographies c = settings::choreographies();
-    if (!parseByte(next(), &c.durationS) || !parseByte(next(), &c.holdS) || !parseFeel(&c.feel)) {
+    const char* word = next();
+    const bool  all  = word != nullptr && strcmp(word, "all") == 0;
+    choreographies::Choreography one = choreographies::COUNT;
+    settings::Dance d;
+    if ((!all && !choreographies::fromName(word, &one)) || !parseByte(next(), &d.durationS) || !parseByte(next(), &d.holdS) ||
+        !parseFeel(&d.feel)) {
         Serial.println("error syntax");
         return;
+    }
+    for (uint8_t i = 0; i < choreographies::COUNT; i++) {
+        if (all || i == one) c.dances[i] = d;
     }
     reply(settings::setChoreographies(c));
 }
@@ -277,13 +285,53 @@ void cmdPlay() {
 
 // look <hands> <background> <length %> <width px>
 void cmdLook() {
-    settings::Look l{};
+    settings::Look l = settings::look();
+    l.gradient = color::GRADIENT_NONE;
     if (!color::parse(next(), &l.handColor) || !color::parse(next(), &l.backColor) ||
         !parseByte(next(), &l.lengthPct) || !parseByte(next(), &l.width)) {
         Serial.println("error syntax");
         return;
     }
     reply(settings::setLook(l));
+}
+
+// gradient none / gradient <direction> <hands> <background>
+void cmdGradient() {
+    settings::Look l = settings::look();
+    if (!color::fromName(next(), &l.gradient) ||
+        (l.gradient != color::GRADIENT_NONE && (!color::parse(next(), &l.handColor2) || !color::parse(next(), &l.backColor2)))) {
+        Serial.println("error syntax");
+        return;
+    }
+    reply(settings::setLook(l));
+}
+
+// "22:30"
+bool parseClockTime(const char* word, uint8_t* hour, uint8_t* minute) {
+    unsigned h, m;
+    char rest;
+    if (word == nullptr || sscanf(word, "%2u:%2u%c", &h, &m, &rest) != 2 || h > 23 || m > 59) return false;
+    *hour   = uint8_t(h);
+    *minute = uint8_t(m);
+    return true;
+}
+
+// night on / night off / night <from> <to> <brightness %> <calm>
+void cmdNight() {
+    settings::Night n = settings::night();
+    const char* word = next();
+    if (word != nullptr && strcmp(word, "off") == 0) {
+        n.on = 0;
+    } else {
+        n.on = 1;
+        if ((word == nullptr || strcmp(word, "on") != 0) &&
+            (!parseClockTime(word, &n.fromHour, &n.fromMinute) || !parseClockTime(next(), &n.toHour, &n.toMinute) ||
+             !parseByte(next(), &n.brightnessPct) || !parseByte(next(), &n.calm))) {
+            Serial.println("error syntax");
+            return;
+        }
+    }
+    reply(settings::setNight(n));
 }
 
 // view x y
@@ -440,11 +488,24 @@ void cmdInfo() {
     for (uint8_t i = 0; i < choreographies::COUNT; i++) {
         if (c.ticked >> i & 1) Serial.printf(" %s", choreographies::name(choreographies::Choreography(i)));
     }
-    Serial.printf(" | dance %u %u %u %u %s %u", c.durationS, c.holdS, c.feel.speedUp, c.feel.brake, transitions::name(c.feel.ending), c.feel.sizeDeg);
+    for (uint8_t i = 0; i < choreographies::COUNT; i++) {
+        const settings::Dance& d = c.dances[i];
+        Serial.printf(" | dance %s %u %u %u %u %s %u", choreographies::name(choreographies::Choreography(i)), d.durationS, d.holdS,
+                      d.feel.speedUp, d.feel.brake, transitions::name(d.feel.ending), d.feel.sizeDeg);
+    }
     char hands[7], back[7];
     color::toHex(settings::look().handColor, hands);
     color::toHex(settings::look().backColor, back);
     Serial.printf(" | look %s %s %u %u", hands, back, settings::look().lengthPct, settings::look().width);
+    Serial.printf(" | gradient %s", color::name(settings::look().gradient));
+    if (settings::look().gradient != color::GRADIENT_NONE) {
+        color::toHex(settings::look().handColor2, hands);
+        color::toHex(settings::look().backColor2, back);
+        Serial.printf(" %s %s", hands, back);
+    }
+    const settings::Night& n = settings::night();
+    Serial.printf(" | night %02u:%02u %02u:%02u %u %u | night %s", n.fromHour, n.fromMinute, n.toHour, n.toMinute,
+                  n.brightnessPct, n.calm, n.on ? "on" : "off");
     printWifi();
     printTime();
     Serial.printf(" | signal %d dBm, channel %d, sends with %.1f dBm | free %u B\n", int(WiFi.RSSI()), int(WiFi.channel()), WiFi.getTxPower() / 4.0,
@@ -473,6 +534,8 @@ void runLine(char* text) {
     else if (strcmp(cmd, "kind") == 0)       cmdKind();
     else if (strcmp(cmd, "play") == 0)       cmdPlay();
     else if (strcmp(cmd, "look") == 0)       cmdLook();
+    else if (strcmp(cmd, "gradient") == 0)   cmdGradient();
+    else if (strcmp(cmd, "night") == 0)      cmdNight();
     else if (strcmp(cmd, "diag") == 0)       cmdDiag();
     else if (strcmp(cmd, "text") == 0)       cmdText();
     else if (strcmp(cmd, "clock") == 0)      cmdClock();

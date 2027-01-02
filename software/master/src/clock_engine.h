@@ -25,9 +25,18 @@ namespace clock_engine {
 // Called once by main.cpp, after settings::begin().
 void begin();
 
-// The look every node gets: colors, lengths and widths of the hands. Hand 3
-// looks like hand 1.
-const protocol::ClockInitData& look();
+// The look of the node at `pos`: colors, lengths and widths of the hands. Hand 3
+// looks like hand 1. With a gradient (settings::Look) every node has its own colors.
+protocol::ClockInitData lookAt(mailbox::GridPos pos);
+
+// The latest minute change, also one by play(). For the web page, which shows it.
+struct Movement {
+    uint16_t    id;             // counts up. 0 = none yet
+    const char* name;           // as in transitions::name(), choreographies::name()
+    uint8_t     hour, minute;   // where the hands go
+    uint32_t    startMs, ms;    // millis()
+};
+const Movement& movement();
 
 // Called in the control task loop. Notices a change of the grid size and then
 // writes the look to every node again and restarts the current motion.

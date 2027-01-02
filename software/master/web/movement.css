@@ -17,8 +17,9 @@
 .mv-handle:active::before { background: var(--ink); color: var(--panel); }
 .mv-handle:focus-visible { outline: 0; }
 .mv-handle:focus-visible::before { outline: 2px solid var(--ink); outline-offset: 3px; }
-.mv-dot { position: absolute; width: .8rem; height: .8rem; margin: -.4rem; border-radius: 50%; background: var(--ink);
-          box-shadow: 0 0 0 3px var(--panel); pointer-events: none; }
+.mv-dots { position: absolute; inset: 0; pointer-events: none; }
+.mv-dot { position: absolute; width: .45rem; height: .45rem; margin: -.225rem; border-radius: 50%; background: var(--ink);
+          box-shadow: 0 0 0 1px var(--panel); pointer-events: none; }
 
 /* The transitions */
 .mv-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.75rem, 1fr)); gap: .75rem .6rem; margin-top: .8rem; }

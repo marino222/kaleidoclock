@@ -13,6 +13,7 @@
 #include "clock_engine.h"
 #include "grid_map.h"
 #include "mailbox.h"
+#include "night_mode.h"
 #include "notice.h"
 #include "replica.h"
 #include "scheduler.h"
@@ -41,11 +42,12 @@ void controlTask(void*) {
     for (;;) {
         usb_cmd::poll();
         clock_engine::poll();
+        replica::poll();         // right after clock_engine: both must see the same settings
         wifi_link::poll();
         time_source::poll();
+        night_mode::poll();
         notice::poll();
         web_ui::poll();
-        replica::poll();
         vTaskDelay(1);   // 1 ms: lets core 0's idle task run, or its watchdog fires
     }
 }

@@ -31,11 +31,15 @@
 //   kind choreographies     what runs at the minute change: transitions or
 //                           choreographies
 //   choreographies waves star   which ones may run: waves circle spiral loom star
-//   dance 35 1 15 15 smooth 10  seconds for all of it, seconds of pause on the
-//                           figure, then the same as in change
+//   dance waves 35 1 15 15 smooth 10   which one (or all), seconds for all of it,
+//                           seconds of pause on the figure, then as in change
 //   play line               shows a transition or a choreography now
 //   look ffffff 000000 90 10  color of the hands and the background, length in %,
-//                           width in px
+//                           width in px. Ends a gradient
+//   gradient right 000000 ffffff   from the colors of look to these two (hands,
+//                           background): right down diagonal centre. Or: none
+//   night 22:00 07:00 10 1  night mode: from, to, brightness in %, 1 = calm
+//                           movement. Or: night on, night off
 //   view 6 0                development: the array shows the grid from x = 6, y = 0
 //                           on. Not stored (settings::setView)
 //

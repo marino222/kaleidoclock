@@ -78,20 +78,34 @@ void getSettings() {
     for (uint8_t i = 0; i < v.rowCount; i++) rows += (i > 0 ? " " : "") + String(v.rowLengths[i]);
     const String ticked  = names(t.ticked, transitions::COUNT, [](uint8_t i) { return transitions::name(transitions::Transition(i)); });
     const String dancing = names(c.ticked, choreographies::COUNT, [](uint8_t i) { return choreographies::name(choreographies::Choreography(i)); });
-    char hands[7], back[7];
+    String dances;
+    for (uint8_t i = 0; i < choreographies::COUNT; i++) {
+        const settings::Dance& d = c.dances[i];
+        char text[140];
+        snprintf(text, sizeof(text), ",\"%s\":{\"duration\":%u,\"hold\":%u,\"speedup\":%u,\"brake\":%u,\"ending\":\"%s\",\"size\":%u}",
+                 choreographies::name(choreographies::Choreography(i)), d.durationS, d.holdS, d.feel.speedUp, d.feel.brake,
+                 transitions::name(d.feel.ending), d.feel.sizeDeg);
+        dances += text;
+    }
+    char hands[7], hands2[7], back[7], back2[7];
     color::toHex(l.handColor, hands);
+    color::toHex(l.handColor2, hands2);
     color::toHex(l.backColor, back);
+    color::toHex(l.backColor2, back2);
+    const settings::Night& n = settings::night();
 
-    static char json[900];
+    static char json[1600];
     snprintf(json, sizeof(json),
              "{\"revision\":%u,\"kind\":\"%s\",\"ticked\":\"%s\",\"duration\":%u,\"speedup\":%u,\"brake\":%u,\"ending\":\"%s\",\"size\":%u,"
-             "\"choreographies\":{\"ticked\":\"%s\",\"duration\":%u,\"hold\":%u,\"speedup\":%u,\"brake\":%u,\"ending\":\"%s\",\"size\":%u},"
-             "\"hands\":\"#%s\",\"back\":\"#%s\",\"length\":%u,\"width\":%u,\"style\":\"%s\","
+             "\"choreographies\":{\"ticked\":\"%s\"%s},"
+             "\"night\":{\"on\":%u,\"from\":\"%02u:%02u\",\"to\":\"%02u:%02u\",\"brightness\":%u,\"calm\":%u},"
+             "\"hands\":\"#%s\",\"hands2\":\"#%s\",\"back\":\"#%s\",\"back2\":\"#%s\",\"gradient\":\"%s\",\"length\":%u,\"width\":%u,\"style\":\"%s\","
              "\"brightness\":%u,\"rotation\":%u,"
              "\"rows\":\"%s\",\"vertical\":%u,\"row0last\":%u,\"pos0last\":%u,\"viewx\":%u,\"viewy\":%u}",
              settings::revision(), settings::kind() == settings::KIND_CHOREOGRAPHIES ? "choreographies" : "transitions", ticked.c_str(), t.durationS, t.feel.speedUp, t.feel.brake, transitions::name(t.feel.ending), t.feel.sizeDeg,
-             dancing.c_str(), c.durationS, c.holdS, c.feel.speedUp, c.feel.brake, transitions::name(c.feel.ending), c.feel.sizeDeg,
-             hands, back, l.lengthPct, l.width,
+             dancing.c_str(), dances.c_str(),
+             n.on, n.fromHour, n.fromMinute, n.toHour, n.toMinute, n.brightnessPct, n.calm,
+             hands, hands2, back, back2, color::name(l.gradient), l.lengthPct, l.width,
              settings::digitStyle() == settings::STYLE_CLOSED ? "closed" : "mechanical",
              v.brightnessPct, v.rotation,
              rows.c_str(), v.orientation.rowsVertical, v.orientation.row0Last, v.orientation.pos0Last, view.x, view.y);
@@ -143,14 +157,44 @@ void postTransitions() {
     answer(settings::setTransitions(t));
 }
 
+// name: the choreography that the timing is for. Without it: for all of them.
 void postChoreographies() {
     settings::Choreographies c = settings::choreographies();
+    choreographies::Choreography only = choreographies::COUNT;
     if (!tickedIfSent<choreographies::Choreography>(&c.ticked, choreographies::fromName) ||
-        !numberIfSent("duration", &c.durationS) || !numberIfSent("hold", &c.holdS) || !feelIfSent(&c.feel)) {
+        (web->hasArg("name") && !choreographies::fromName(text("name").c_str(), &only))) {
         return answer(false);
+    }
+    for (uint8_t i = 0; i < choreographies::COUNT; i++) {
+        if (only != choreographies::COUNT && only != i) continue;
+        settings::Dance& d = c.dances[i];
+        if (!numberIfSent("duration", &d.durationS) || !numberIfSent("hold", &d.holdS) || !feelIfSent(&d.feel)) return answer(false);
     }
     answer(settings::setChoreographies(c));
 }
+
+// "22:30". Missing: nothing changes.
+bool clockTimeIfSent(const char* name, uint8_t* hour, uint8_t* minute) {
+    if (!web->hasArg(name)) return true;
+    const String value = text(name);
+    unsigned h, m;
+    char rest;
+    if (sscanf(value.c_str(), "%2u:%2u%c", &h, &m, &rest) != 2 || h > 23 || m > 59) return false;
+    *hour   = uint8_t(h);
+    *minute = uint8_t(m);
+    return true;
+}
+
+void postNight() {
+    settings::Night n = settings::night();
+    if (!numberIfSent("on", &n.on) || !clockTimeIfSent("from", &n.fromHour, &n.fromMinute) || !clockTimeIfSent("to", &n.toHour, &n.toMinute) ||
+        !numberIfSent("brightness", &n.brightnessPct) || !numberIfSent("calm", &n.calm)) {
+        return answer(false);
+    }
+    answer(settings::setNight(n));
+}
+
+bool colorIfSent(const char* name, uint16_t* out) { return !web->hasArg(name) || color::parse(text(name).c_str(), out); }
 
 void postKind() {
     const String kind = text("kind");
@@ -173,8 +217,9 @@ void postPlay() {
 
 void postLook() {
     settings::Look l = settings::look();
-    if ((web->hasArg("hands") && !color::parse(text("hands").c_str(), &l.handColor)) ||
-        (web->hasArg("back") && !color::parse(text("back").c_str(), &l.backColor)) ||
+    if (!colorIfSent("hands", &l.handColor) || !colorIfSent("hands2", &l.handColor2) ||
+        !colorIfSent("back", &l.backColor) || !colorIfSent("back2", &l.backColor2) ||
+        (web->hasArg("gradient") && !color::fromName(text("gradient").c_str(), &l.gradient)) ||
         !numberIfSent("length", &l.lengthPct) || !numberIfSent("width", &l.width)) {
         return answer(false);
     }
@@ -279,6 +324,7 @@ void begin(WebServer& server) {
     onPost("/api/kind",        postKind);
     onPost("/api/play",        postPlay);
     onPost("/api/look",        postLook);
+    onPost("/api/night",       postNight);
     onPost("/api/style",       postStyle);
     onPost("/api/display",     postDisplay);
     onPost("/api/layout",      postLayout);

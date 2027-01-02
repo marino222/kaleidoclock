@@ -25,15 +25,16 @@ function mix(back, color, level) {
   return `rgb(${part(1)} ${part(3)} ${part(5)})`;
 }
 
-function drawHands(g, look, dial) {
-  for (const [hand, like, level] of [[2, 0, dial.l[1]], [0, 0, dial.l[0]], [1, 1, dial.l[0]]]) {
+// color: of this dial. With a gradient every dial has its own.
+function drawHands(g, look, color, back, dial) {
+  for (const [hand, level] of [[2, dial.l[1]], [0, dial.l[0]], [1, dial.l[0]]]) {
     if (level < 1) continue;         // the order of the slave: hand 3 lies at the bottom
-    const length = look.lengths[like] / 100 * HALF, angle = dial.a[hand] * Math.PI / 180;
+    const length = look.length / 100 * HALF, angle = dial.a[hand] * Math.PI / 180;
     g.beginPath();
     g.moveTo(0, 0);
     g.lineTo(Math.sin(angle) * length, -Math.cos(angle) * length);
-    g.lineWidth = look.widths[like];
-    g.strokeStyle = mix(look.back, look.colors[like], level);
+    g.lineWidth = look.thick;
+    g.strokeStyle = mix(back, color, level);
     g.stroke();
   }
 }
@@ -78,7 +79,7 @@ return canvas => {
     for (let i = 0; i < count(); i++) {
       const [x, y] = centre(i);
       disc(x, y, OPENING, "#08080a");
-      disc(x, y, LIT, marks ? "#000" : look.back);
+      disc(x, y, LIT, marks ? "#000" : look.backs[i]);
       // The front plate stands 1 mm above the glass: a shadow at the top left
       const shade = g.createRadialGradient(x + 1.2, y + 1.6, LIT - 2.2, x + .5, y + .7, OPENING + .6);
       shade.addColorStop(0, "rgb(0 0 0 / 0)");
@@ -119,7 +120,7 @@ return canvas => {
     if (!look || !cw || !ch) return;
     if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
     const g = canvas.getContext("2d"), k = cw / size()[0];
-    const key = [cw, ch, look.width, look.height, look.back, dark, marks, dials.map(d => +(d === null)).join("")].join();
+    const key = [cw, ch, look.width, look.height, look.backs, dark, marks, dials.map(d => +(d === null)).join("")].join();
     if (key !== stillFor) { stillFor = key; drawStill(k); }
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.drawImage(still, 0, 0);
@@ -132,7 +133,7 @@ return canvas => {
       if (!dials[i]) continue;
       const [x, y] = centre(i);
       g.setTransform(scale, 0, 0, scale, x * k, y * k);
-      drawHands(g, look, dials[i]);
+      drawHands(g, look, look.hands[i], look.backs[i], dials[i]);
     }
     g.restore();
   }

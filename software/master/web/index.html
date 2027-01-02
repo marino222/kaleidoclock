@@ -10,7 +10,7 @@
 <body>
 <header>
   <h1>Kaleidoclock</h1>
-  <button id="theme" class="icon" aria-label="Light or dark"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg></button>
+  <a href="#night" class="icon" aria-label="Night, light and dark"><svg viewBox="0 0 24 24"><path d="M19.5 14.2A8 8 0 0 1 9.8 4.5a8 8 0 1 0 9.7 9.7z"/></svg></a>
 </header>
 <main>
   <div id="stage">
@@ -37,7 +37,9 @@
   <div id="choreographies">
     <div id="danceTiles"></div>
     <h3>How they move</h3>
+    <select id="dance" class="choose tight" aria-label="Choreography"><option value="waves">Waves</option><option value="circle">Circle</option><option value="spiral">Spiral</option><option value="loom">Loom</option><option value="star">Star</option></select>
     <div id="danceFeel"></div>
+    <button id="danceAll" class="button">Use this for all five</button>
   </div>
 </section>
 <section id="page-look" aria-labelledby="title-look" hidden>
@@ -51,7 +53,13 @@
   <div class="pair">
     <label class="swatch"><input id="hands" type="color"> Hands</label>
     <label class="swatch"><input id="back" type="color"> Background</label>
+    <label class="swatch blend"><input id="hands2" type="color"> Hands, to</label>
+    <label class="swatch blend"><input id="back2" type="color"> Background, to</label>
   </div>
+  <span class="field">Gradient across the clock</span>
+  <select id="gradient" class="choose tight" aria-label="Gradient across the clock">
+    <option value="none">None</option><option value="right">Across</option><option value="down">Down</option><option value="diagonal">Diagonal</option><option value="centre">Centre</option>
+  </select>
   <label class="slider" for="width"><span>Width</span><output id="widthOut"></output></label>
   <input id="width" type="range" min="2" max="20">
   <label class="slider" for="length"><span>Length</span><output id="lengthOut"></output></label>
@@ -66,7 +74,31 @@
   <select id="rotation" class="choose" aria-label="Rotation of every display">
     <option value="0">0°</option><option value="1">90°</option><option value="2">180°</option><option value="3">270°</option>
   </select>
+  <p id="nightNote" class="muted" hidden>The night mode is on right now. This brightness applies again in the morning.</p>
+  <a class="button" href="#night">Night mode</a>
   <a class="button" href="#arrange">Arrange the displays</a>
+</section>
+<section id="page-night" aria-labelledby="title-night" hidden>
+  <header><h2 id="title-night" tabindex="-1">Night</h2>
+    <button class="icon close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <label class="check big"><input id="nightOn" type="checkbox"> Night mode</label>
+  <p id="nightSay" class="muted"></p>
+  <div class="pair">
+    <label><span class="field">From</span><input id="nightFrom" type="time" required></label>
+    <label><span class="field">Until</span><input id="nightTo" type="time" required></label>
+  </div>
+  <div id="nightBox">
+    <label class="slider" for="nightBright"><span>Brightness at night</span><output id="nightBrightOut"></output></label>
+    <input id="nightBright" type="range" min="0" max="100">
+    <p class="muted">The displays show a change for 3 seconds. At 0 % they are off.</p>
+    <label class="check"><input id="nightCalm" type="checkbox"> Calm movement</label>
+    <p class="muted">Only the short direct transition, no choreographies.</p>
+  </div>
+  <h3>This page</h3>
+  <select id="pageTheme" class="choose" aria-label="Light or dark page">
+    <option value="light">Light</option><option value="dark">Dark</option><option value="device">Device</option><option value="clock">Clock</option>
+  </select>
+  <p id="themeNote" class="muted"></p>
 </section>
 <section id="page-arrange" aria-labelledby="title-arrange" hidden>
   <header><h2 id="title-arrange" tabindex="-1">Arrange the displays</h2>

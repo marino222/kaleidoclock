@@ -7,7 +7,6 @@
 #include <esp_heap_caps.h>
 #include <lwip/sockets.h>
 #include "clock_engine.h"
-#include "color.h"
 #include "mailbox.h"
 #include "settings.h"
 
@@ -26,6 +25,7 @@ struct Viewer {
     NetworkClient client;
     bool          open     = false;
     bool          hasLook  = false;     // got the current look
+    uint16_t      movement = 0;         // the last one it heard of, clock_engine::Movement::id
     uint32_t      lastOkMs = 0;         // when it last took something
     char          rest[MAX_MESSAGE];    // the end of a message that went out only in part
     size_t        restLength = 0;
@@ -35,7 +35,6 @@ struct Viewer {
 struct Look {
     uint16_t                revision;
     uint8_t                 width, height;
-    protocol::ClockInitData hands;
 };
 
 Viewer   viewers[MAX_VIEWERS];
@@ -88,23 +87,32 @@ bool send(Viewer& v, const char* text, size_t length) {
     return true;
 }
 
-// Lengths in % of the face radius, widths in px of the 240 px display.
-size_t writeLook() {
-    const protocol::ClockInitData& h = look.hands;
-    char back[7], color1[7], color2[7];
-    color::toHex(h.bgColor, back);
-    color::toHex(h.hand1Color, color1);
-    color::toHex(h.hand2Color, color2);
-    return snprintf(message, sizeof(message),
-                    "event: look\ndata: {\"revision\":%u,\"width\":%u,\"height\":%u,\"back\":\"#%s\","
-                    "\"colors\":[\"#%s\",\"#%s\"],\"lengths\":[%u,%u],\"widths\":[%u,%u]}\n\n",
-                    look.revision, look.width, look.height, back, color1, color2,
-                    h.hand1LengthPct, h.hand2LengthPct, h.hand1Thickness, h.hand2Thickness);
-}
-
 char* writeHex(char* p, uint16_t value, uint8_t digits) {
     while (digits-- > 0) *p++ = "0123456789abcdef"[(value >> (digits * 4)) & 15];
     return p;
+}
+
+// Length in % of the face radius, thickness in px of the 240 px display. Then per
+// dial the colors of the background and the hands, RGB565 in 4 hex digits each.
+size_t writeLook() {
+    const protocol::ClockInitData h = clock_engine::lookAt({0, 0});
+    char* p = message + snprintf(message, sizeof(message),
+                                 "event: look\ndata: {\"revision\":%u,\"width\":%u,\"height\":%u,\"length\":%u,\"thick\":%u,\"colors\":\"",
+                                 look.revision, look.width, look.height, h.hand1LengthPct, h.hand1Thickness);
+    for (uint8_t i = 0; i < look.width * look.height; i++) {
+        const protocol::ClockInitData dial = clock_engine::lookAt({uint8_t(i % look.width), uint8_t(i / look.width)});
+        p = writeHex(p, dial.bgColor, 4);
+        p = writeHex(p, dial.hand1Color, 4);
+    }
+    memcpy(p, "\"}\n\n", 4);
+    return p + 4 - message;
+}
+
+// The minute change that runs: which one, where to, how far it is, how long it takes.
+size_t writeMovement(const clock_engine::Movement& m, uint32_t atMs) {
+    return snprintf(message, sizeof(message),
+                    "event: move\ndata: {\"name\":\"%s\",\"time\":\"%02u:%02u\",\"at\":%u,\"total\":%u}\n\n",
+                    m.name, m.hour, m.minute, unsigned(atMs), unsigned(m.ms));
 }
 
 // 13 hex digits per dial, no separators: angle 1, 2, 3 in tenths of a degree
@@ -137,7 +145,7 @@ size_t writeHands() {
 // Reads the current look. After a change every page needs it again.
 void readLook() {
     const mailbox::Settings s = settings::toMailbox(settings::get());
-    const Look now = {settings::revision(), s.gridWidth, s.gridHeight, clock_engine::look()};
+    const Look now = {settings::revision(), s.gridWidth, s.gridHeight};
     if (memcmp(&now, &look, sizeof(Look)) == 0) return;   // no padding: only bytes
     look = now;
     for (Viewer& v : viewers) v.hasLook = false;
@@ -151,6 +159,7 @@ bool addViewer(NetworkClient client) {
         v.client   = client;
         v.open     = true;
         v.hasLook  = false;
+        v.movement = 0;
         v.lastOkMs = millis();
         v.restLength = 0;
         // No setNoDelay(true): then every small message on its way occupies a
@@ -176,9 +185,17 @@ void poll() {
     }
 
     readLook();
-    size_t length = writeLook();
+    size_t length = 0;
     for (Viewer& v : viewers) {
-        if (v.open && !v.hasLook) v.hasLook = send(v, message, length);
+        if (!v.open || v.hasLook) continue;
+        if (length == 0) length = writeLook();
+        v.hasLook = send(v, message, length);
+    }
+    const clock_engine::Movement& m = clock_engine::movement();
+    const uint32_t atMs = millis() - m.startMs;
+    length = m.id != 0 && atMs < m.ms ? writeMovement(m, atMs) : 0;
+    for (Viewer& v : viewers) {
+        if (length > 0 && v.open && v.hasLook && v.movement != m.id && send(v, message, length)) v.movement = m.id;
     }
     length = writeHands();
     for (Viewer& v : viewers) {
