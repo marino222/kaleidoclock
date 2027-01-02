@@ -95,7 +95,10 @@ enum Curve : uint8_t {
     CURVE_LINEAR      = 0,
     CURVE_EASE_IN_OUT = 1,
     CURVE_BOUNCE      = 2,
-    CURVE_FEEL        = 3    // adjustable: Motion::feel. For TO_ANGLE, and always for LINE_UP
+    CURVE_FEEL        = 3,   // adjustable: Motion::feel. For TO_ANGLE, and always for LINE_UP
+    CURVE_STEPPER     = 4    // as a stepper motor: speeds up and brakes evenly, equally hard for every way.
+                             // durationMs is for 180 degrees. Shorter ways are done earlier. Only for
+                             // TO_ANGLE, not further than 180 degrees
 };
 
 // How a movement with CURVE_FEEL ends.
@@ -165,6 +168,8 @@ struct Motion {
     HandMotion hands[MAX_GRID][HANDS];
     Fade       fades[MAX_GRID];
     Feel       feel;       // for CURVE_FEEL
+    uint32_t   feelMs;     // what the percents of `feel` count from. 0 = each segment's own time. With
+                           // the same value for all, all hands speed up and brake equally hard
     // For SEGMENT_LINE_UP: where each hand's line starts and ends, in degrees,
     // and how much further that is on each dial.
     float      lineDeg[HANDS];

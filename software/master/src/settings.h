@@ -108,11 +108,11 @@ struct Choreographies {
     uint8_t       ticked;       // bit n = choreographies::Choreography n
     uint8_t       durationS;    // MIN..MAX_CHOREOGRAPHY_S, for all of it
     uint8_t       holdS;        // 0..MAX_HOLD_S of it: how long the figure stands
-    mailbox::Feel feel;         // for the turn to the time
+    mailbox::Feel feel;         // for the turn to the time. speedUp + brake <= MAX_RAMPS_PCT
 };
-constexpr uint8_t        MIN_CHOREOGRAPHY_S = 12, MAX_CHOREOGRAPHY_S = 40, MAX_HOLD_S = 5;
-constexpr Choreographies DEFAULT_CHOREOGRAPHIES = {(1 << choreographies::COUNT) - 1, 20, 2,
-                                                   {40, 40, mailbox::ENDING_SMOOTH, 10}};
+constexpr uint8_t        MIN_CHOREOGRAPHY_S = 12, MAX_CHOREOGRAPHY_S = 45, MAX_HOLD_S = 5;
+constexpr Choreographies DEFAULT_CHOREOGRAPHIES = {(1 << choreographies::COUNT) - 1, 35, 1,     // about the replica's speed
+                                                   {15, 15, mailbox::ENDING_SMOOTH, 10}};
 Result                setChoreographies(const Choreographies& choreographies);
 const Choreographies& choreographies();
 

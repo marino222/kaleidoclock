@@ -31,7 +31,7 @@
 //   kind choreographies     what runs at the minute change: transitions or
 //                           choreographies
 //   choreographies waves star   which ones may run: waves circle spiral loom star
-//   dance 20 2 40 40 smooth 10  seconds for all of it, seconds of pause on the
+//   dance 35 1 15 15 smooth 10  seconds for all of it, seconds of pause on the
 //                           figure, then the same as in change
 //   play line               shows a transition or a choreography now
 //   look ffffff 000000 90 10  color of the hands and the background, length in %,

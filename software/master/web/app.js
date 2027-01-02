@@ -315,7 +315,7 @@ function showPanel() {
   moving.finished.finally(() => { if (showPanel.last === moving) root.remove("moving"); });
 }
 addEventListener("hashchange", showPanel);
-for (const a of document.querySelectorAll("#stage a, #panel a")) a.onclick = () => { cameFromClock = true; };
+for (const a of document.querySelectorAll('#stage a[href^="#"], #panel a[href^="#"]')) a.onclick = () => { cameFromClock = true; };
 
 function closePanel() {
   if (cameFromClock) { cameFromClock = false; history.back(); }
@@ -410,6 +410,7 @@ async function loadSettings() {
     showGrid(s);
     showKind();
     showChoices();
+    markLook();
     sayValues();
   } catch { setTimeout(loadSettings, 3000); }
 }
@@ -435,11 +436,25 @@ const values = (...ids) => Object.fromEntries(ids.map(id => [id, $(id).value]));
 
 $("style").onchange = () => send("/api/style", values("style"));
 // Only the changed value: this page may not know what another one has just set.
-for (const id of ["hands", "back", "width", "length"]) $(id).onchange = () => send("/api/look", values(id));
-$("lookReset").onclick = async () => {
-  await send("/api/look", { hands: "#ffffff", back: "#000000", width: 10, length: 90 });
-  loadSettings();
-};
+for (const id of ["hands", "back", "width", "length"]) $(id).onchange = () => { markLook(); send("/api/look", values(id)); };
+
+// Finished colors: hands, background. Width and length stay as they are.
+const LOOKS = [["Classic", "#ffffff", "#000000"], ["Sage", "#fffaf0", "#76967c"],
+               ["Lilac", "#3a2d5c", "#d9ccf2"], ["Apricot", "#ffc7a6", "#21120f"]];
+for (const [name, hands, back] of LOOKS) {
+  const b = document.createElement("button");
+  b.innerHTML = `<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="19" fill="${back}"/><path d="M20 4v16h16" stroke="${hands}"/></svg>${name}`;
+  b.setAttribute("role", "radio");
+  b.onclick = () => { $("hands").value = hands; $("back").value = back; markLook(); send("/api/look", { hands, back }); };
+  $("looks").append(b);
+}
+
+// The clock stores 5 or 6 bits per color, so what comes back is a little different.
+function markLook() {
+  const near = (a, b) => [1, 3, 5].every(i => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) < 8);
+  LOOKS.forEach(([, hands, back], i) =>
+    $("looks").children[i].setAttribute("aria-checked", near($("hands").value, hands) && near($("back").value, back)));
+}
 for (const id of ["brightness", "rotation"]) $(id).onchange = () => send("/api/display", values(id));
 
 // --- Arrangement in detail (Developer): what "first" and "last" mean depends on the direction ---

@@ -20,7 +20,8 @@
     <button id="clock" class="old" aria-label="The clock, live. Press to play a movement."><canvas id="live"></canvas></button>
     <a class="option low" href="#display"><b>Display</b><span id="sayDisplay">&nbsp;</span></a>
     <a class="option low right" href="#wifi"><b>Wi-Fi and time</b><span id="sayWifi">&nbsp;</span></a>
-    <div class="foot muted"><p id="sizeHint" hidden></p><span>Tap the clock to play a movement</span><a href="#developer">Developer</a></div>
+    <div class="foot muted"><p id="sizeHint" hidden></p><span>Tap the clock to play a movement</span>
+      <nav><a href="https://marino222.github.io/kaleidoclock/" target="_blank" rel="noopener">Website</a><a href="https://github.com/marino222/kaleidoclock" target="_blank" rel="noopener">GitHub</a><a href="#developer">Developer</a></nav></div>
   </div>
   <div id="panel">
 <section id="page-movement" aria-labelledby="title-movement" hidden>
@@ -45,6 +46,8 @@
   <span class="field">Digits</span>
   <select id="style" class="choose" aria-label="Digits"><option value="mechanical">Mechanical</option><option value="closed">Closed</option></select>
   <p id="styleNote" class="muted"></p>
+  <span class="field">Colors</span>
+  <div id="looks" role="radiogroup" aria-label="Colors"></div>
   <div class="pair">
     <label class="swatch"><input id="hands" type="color"> Hands</label>
     <label class="swatch"><input id="back" type="color"> Background</label>
@@ -53,7 +56,6 @@
   <input id="width" type="range" min="2" max="20">
   <label class="slider" for="length"><span>Length</span><output id="lengthOut"></output></label>
   <input id="length" type="range" min="30" max="100">
-  <button id="lookReset" class="button">White on black</button>
 </section>
 <section id="page-display" aria-labelledby="title-display" hidden>
   <header><h2 id="title-display" tabindex="-1">Display</h2>

@@ -224,6 +224,7 @@ Plain JavaScript without a library. The browser keeps the page and only loads it
 | `start.js` | The guide for a new clock |
 | `zones.js` | Time zone table |
 
+- **Finished colors** (Classic, Sage, Lilac, Apricot) are a list in `app.js`. The clock only stores the two colors.
 - **Only changed values are sent.** Two open pages don't overwrite each other.
 - **`movement.js` repeats the math of `clock_animator`, `transitions` and `choreographies`** for the previews. A change there needs the same change here.
 
@@ -273,9 +274,11 @@ The hands form a figure, pause, then turn to the new time. They end exactly on i
 | `loom` | Horizontal lines | Hands against each other, the lower half mirrored |
 | `star` | Diagonals that meet in stars | Hands against each other, two extra turns |
 
-They have a feel of their own: duration of the whole (12 to 40 s), pause on the figure (0 to 5 s), and the same curve and ending as above for the way to the time. The way to the figure takes 35 % of the time without the pause.
+They have a feel of their own: duration of the whole (12 to 45 s), pause on the figure (0 to 5 s), and the same curve and ending as above for the way to the time. Speeding up and braking together take 50 % at most. The way to the figure takes 22 % of the time without the pause.
 
-The figures come from [clockclock24-replica](https://github.com/Vallasc/clockclock24-replica) (GPL-3.0).
+**All hands turn equally fast.** Both hands of a dial keep their angle to each other, or mirror each other, until the one with the shorter way stops. Don't give both the same duration instead: then they drift apart. `course()` picks the speed, so that the last hand arrives at second 0.
+
+The figures, the directions and the delays come from [clockclock24-replica](https://github.com/Vallasc/clockclock24-replica) (GPL-3.0). The default of 35 s is about the speed there.
 
 To test on the 2x2: `view 6 0` moves it from the top left corner to the last digit.
 
@@ -312,7 +315,7 @@ One line per command, one reply line. Every setting is stored in NVS at once. Th
 | `transitions turn line` | Which transitions may run. Only one: always that one |
 | `change 8 40 40 swing 10` | Duration in s, speeding up and braking in % of it (at most 100 together), ending `smooth`, `swing` or `bounce`, its size in degrees |
 | `choreographies waves star` | Which choreographies may run |
-| `dance 20 2 40 40 smooth 10` | Duration and pause in s, then as in `change` |
+| `dance 35 1 15 15 smooth 10` | Duration and pause in s, then as in `change`, but speeding up and braking at most 50 together |
 | `play line` | Shows a transition or a choreography now: back one minute, then forward again |
 | `look ffffff 000000 90 10` | Color of the hands and the background, length in %, width in px |
 | `view 6 0` | Development: a small array shows another part of a large grid, here from x = 6, y = 0 on. Not stored |

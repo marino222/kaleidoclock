@@ -46,44 +46,76 @@ function plan(name, x, y, durationMs) {
            direction: k => name === "direct" ? 0 : name === "oppose" && k === 1 ? -1 : 1 };
 }
 
-// choreographies.cpp: figure(), turnOf(), plan(). x and y on the 8 x 3 dials.
+// choreographies.cpp. x and y on the 8 x 3 dials. A dial's first hand is the
+// replica's hour hand: our hand 1, or hand 2 where a digit is "swapped" (digits.cpp).
 const DANCES = ["waves", "circle", "spiral", "loom", "star"];
-const GO_SHARE = 0.35;
+const GO_SHARE = 0.22, COLUMN_LAG = 400 / 30, CIRCLE_LAG = 10;
+const SWAPPED = [0b111111, 0b001000, 0b001100, 0b101000, 0b001000, 0b001001, 0b001101, 0b001010, 0b001111, 0b001111];
+
+function swapped(time, i) {
+  const digit = +time.split(":").map(part => part.padStart(2, "0")).join("")[i % 8 >> 1];
+  return SWAPPED[digit] >> ((i >> 3) * 2 + i % 2) & 1;
+}
+
+const whole = deg => (Math.round(deg) + 720) % 360;
 
 function figure(name, x, y) {
   const middle = Math.atan2(3.5 - x, y - 1) * 180 / Math.PI;       // 0 = up, clockwise
-  if (name === "waves") return [0, 180];
-  if (name === "circle") { const away = 70 + 15 * waveOrder("centre", x, y); return [wrap(middle - away), wrap(middle + away)]; }
-  if (name === "spiral") return [wrap(middle), wrap(middle)];
+  if (name === "waves") return [180, 0];
+  if (name === "circle") { const away = 70 + 15 * waveOrder("centre", x, y); return [whole(middle - away), whole(middle + away)]; }
+  if (name === "spiral") return [whole(middle), whole(middle)];
   if (name === "loom") return [90, y % 2 ? 90 : 270];
   const deg = x % 2 ? (y === 1 ? 315 : 225) : (y === 1 ? 45 : 135);
   return [deg, deg];
 }
 
-// The turn to the time: its share of spread, this dial's place in the order, the
-// direction of hand 1 and hand 2, extra turns.
+// The turn to the time: how far the first dial has turned when this one starts, the
+// directions of the first and the second hand, extra turns.
 function turnOf(name, x, y) {
-  if (name === "waves") return [.25, x / 7, 1, 1, 1];
-  if (name === "circle") return [.12, waveOrder("centre", x, y), 1, -1, 1];
-  if (name === "spiral") return [.12, waveOrder("centre", x, y), 1, 1, 1];
-  if (name === "loom") return y === 2 ? [0, 0, 1, -1, 1] : [0, 0, -1, 1, 1];
-  return x % 2 ? [0, 0, -1, 1, 2] : [0, 0, 1, -1, 2];
+  const circle = Math.max(0, Math.hypot(x - 3.5, y - 1) - .5) * CIRCLE_LAG;
+  if (name === "waves") return [x * COLUMN_LAG, [1, 1], 1];
+  if (name === "circle") return [circle, [1, -1], 1];
+  if (name === "spiral") return [circle, [1, 1], 1];
+  if (name === "loom") return [0, y === 2 ? [1, -1] : [-1, 1], 1];
+  return [0, x % 2 ? [-1, 1] : [1, -1], 2];
 }
 
-// One dial at `now` ms, on its way from the angles `from` to `to`.
-function dance(name, feel, x, y, from, to, now, durationMs, holdMs) {
+// All 24 dials at `now` ms. Every hand has the same speed: see choreographies.h.
+function dance(name, feel, from, to, toTime, now, durationMs, holdMs) {
   const goMs = Math.floor((durationMs - holdMs) * GO_SHARE), turnMs = durationMs - holdMs - goMs;
-  const [spread, order, ...way] = turnOf(name, x, y), turns = way[2];
-  const late = Math.floor(turnMs * spread * order), own = Math.min(Math.floor(turnMs * (1 - spread)), turnMs - late);
-  const ms = now - goMs - holdMs - late;
-  return figure(name, x, y).map((deg, k) => {
-    if (ms < 0) return wrap(from[k] + travelFor(0, 0, from[k], deg) * easeInOut(Math.min(1, now / goMs)));
-    return wrap(withFeel(feel, false, 0, travelFor(way[k], turns, deg, to[k]), 0, deg, to[k], ms, own));
+  const endMs = Math.floor(endingMs(feel, turnMs)), feelMs = turnMs - endMs;
+  const rampMs = feelMs * (feel.speedup / 100 + brakeShare(feel)) / 2;
+  let longest = 0;
+  const dials = from.map((_, i) => {
+    const x = i % 8, y = i >> 3, shape = figure(name, x, y), [lag, ways, turns] = turnOf(name, x, y);
+    const hands = [0, 1].map(k => {
+      const part = k ^ swapped(toTime, i), travel = travelFor(ways[part], turns, shape[part], to[i][k]);
+      const beyond = feel.ending === "swing" ? endingSize(feel, travel) : 0;
+      longest = Math.max(longest, lag + Math.abs(travel) + beyond);
+      return { from: shape[part], travel, way: Math.abs(travel) + beyond };
+    });
+    return { lag, hands };
   });
+  const perMs = longest / (feelMs - rampMs);
+  return dials.map(({ lag, hands }, i) => hands.map((hand, k) => {
+    const ms = now - goMs - holdMs - Math.floor(lag / perMs);
+    if (ms < 0) {
+      const travel = travelFor(0, 0, from[i][k], hand.from);
+      return wrap(from[i][k] + travel * stepper(Math.min(1, now / goMs), travel));
+    }
+    const ownMs = Math.floor(hand.way / perMs + rampMs) + endMs;
+    return wrap(withFeel(feel, false, 0, hand.travel, 0, hand.from, to[i][k], ms, ownMs, feelMs));
+  }));
 }
 
 // clock_animator.cpp: curves and endings
 const easeInOut = p => p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2;
+const stepper = (p, way) => {
+  const share = Math.sqrt(Math.abs(way) / 180);
+  if (p >= share) return 1;
+  p /= share;
+  return p < 0.5 ? 2 * p * p : 1 - 2 * (1 - p) ** 2;
+};
 const rampWay = x => x * x * x * (1 - x / 2);
 
 function upAndDown(p, up, down) {
@@ -123,7 +155,8 @@ function travelFor(direction, turns, from, to) {
 }
 
 const brakeShare = feel => feel.ending === "bounce" ? 0 : feel.brake / 100;
-const feelWay = (feel, p) => upAndDown(p, feel.speedup / 100, brakeShare(feel));
+// share: of the time that the percents of feel count from (Motion::feelMs).
+const feelWay = (feel, p, share = 1) => upAndDown(p, feel.speedup / 100 * share, brakeShare(feel) * share);
 
 const JOIN_TIME = 0.35;
 
@@ -135,7 +168,7 @@ function lineUp(feel, turn, line, from, to, p) {
 }
 
 // withFeel(): one hand at `ms` of its segment of `total` ms.
-function withFeel(feel, lines, turn, travel, line, from, to, ms, total) {
+function withFeel(feel, lines, turn, travel, line, from, to, ms, total, feelMs) {
   if (ms >= total) return to;
   const way = lines ? turn : travel;
   const size = endingSize(feel, way) * (way < 0 ? -1 : 1);
@@ -143,7 +176,7 @@ function withFeel(feel, lines, turn, travel, line, from, to, ms, total) {
   if (ms >= wayMs) return to + size * endingAt(feel.ending, (ms - wayMs) / (total - wayMs));
   const beyond = feel.ending === "swing" ? size : 0;
   if (lines) return lineUp(feel, turn, line, from, to + beyond, ms / wayMs);
-  return from + (travel + beyond) * feelWay(feel, ms / wayMs);
+  return from + (travel + beyond) * feelWay(feel, ms / wayMs, feelMs ? feelMs / wayMs : 1);
 }
 
 // The 24 dials at x01 (0..1) of the change from fromTime to toTime ("10:42").
@@ -151,8 +184,8 @@ function withFeel(feel, lines, turn, travel, line, from, to, ms, total) {
 // Returns [deg of hand 1, of hand 2].
 function angles(name, feel, fromTime, toTime, x01, durationMs, holdMs) {
   const from = digits(fromTime), to = digits(toTime), now = x01 * durationMs;
+  if (DANCES.includes(name)) return dance(name, feel, from, to, toTime, now, durationMs, holdMs);
   return from.map((dial, i) => {
-    if (DANCES.includes(name)) return dance(name, feel, i % 8, i >> 3, dial, to[i], now, durationMs, holdMs);
     const x = i % 8, y = i >> 3, p = plan(name, x, y, durationMs), ms = now - p.start;
     return dial.map((deg, k) => {
       if (ms < 0) return deg;
@@ -164,23 +197,23 @@ function angles(name, feel, fromTime, toTime, x01, durationMs, holdMs) {
   });
 }
 
-const motion = { digits, figure, waveOrder, lineShift, plan, feelWay, endingMs, endingAt, angles };
+const motion = { digits, figure, swapped, waveOrder, lineShift, plan, feelWay, endingMs, endingAt, angles };
 
 // --- How the hands move ---
 
 // The two kinds of movement: finished styles, the limits of the duration, and how
 // long the hands turn to the time, in ms. The curve is for that part.
 const KINDS = {
-transitions: { min: 3, max: 20, turnMs: v => v.duration * 1000, styles: [
+transitions: { min: 3, max: 20, maxRamps: 100, turnMs: v => v.duration * 1000, styles: [
   ["Calm",    { duration: 14, speedup: 50, brake: 50, ending: "smooth" }],
   ["Even",    { duration: 8,  speedup: 10, brake: 10, ending: "smooth" }],
   ["Brisk",   { duration: 4,  speedup: 20, brake: 40, ending: "swing",  size: 6 }],
   ["Playful", { duration: 6,  speedup: 60, brake: 0,  ending: "bounce", size: 12 }]] },
-choreographies: { min: 12, max: 40, turnMs: v => (v.duration - v.hold) * 1000 * (1 - GO_SHARE), styles: [
-  ["Calm",    { duration: 30, hold: 3, speedup: 50, brake: 50, ending: "smooth" }],
-  ["Even",    { duration: 20, hold: 2, speedup: 10, brake: 10, ending: "smooth" }],
-  ["Brisk",   { duration: 14, hold: 1, speedup: 20, brake: 40, ending: "swing",  size: 6 }],
-  ["Playful", { duration: 16, hold: 1, speedup: 60, brake: 0,  ending: "bounce", size: 12 }]] } };
+choreographies: { min: 12, max: 45, maxRamps: 50, turnMs: v => (v.duration - v.hold) * 1000 * (1 - GO_SHARE), styles: [
+  ["Original", { duration: 35, hold: 1, speedup: 15, brake: 15, ending: "smooth" }],
+  ["Calm",     { duration: 45, hold: 3, speedup: 25, brake: 25, ending: "smooth" }],
+  ["Brisk",    { duration: 20, hold: 1, speedup: 15, brake: 20, ending: "swing",  size: 6 }],
+  ["Playful",  { duration: 24, hold: 1, speedup: 25, brake: 0,  ending: "bounce", size: 12 }]] } };
 const ENDINGS = [["smooth", "Smooth"], ["swing", "Swing past"], ["bounce", "Bounce"]];
 const TURN = 360;        // the diagram shows a hand that turns once
 const STEP = 5;          // percent
@@ -223,8 +256,8 @@ function speed(v, total, ms) {
 
 // kind: a key of KINDS.
 function createFeel(root, kind, onChange) {
-  const { min, max, turnMs, styles: STYLES } = KINDS[kind], dances = kind === "choreographies";
-  const v = { duration: dances ? 20 : 8, hold: 2, speedup: 10, brake: 10, ending: "smooth", size: 6 };
+  const { min, max, maxRamps, turnMs, styles: STYLES } = KINDS[kind], dances = kind === "choreographies";
+  const v = { duration: dances ? 35 : 8, hold: 1, speedup: 10, brake: 10, ending: "smooth", size: 6 };
   let mine = {}, before = null;   // changed here, and not yet reported
   let held = false;               // a finger or mouse is on a control
   let later = {};                 // what set() brought meanwhile
@@ -319,7 +352,7 @@ function createFeel(root, kind, onChange) {
       const s = way * v[key] / 100 / 1000;
       place(h, corners[key], plateau);
       h.setAttribute("aria-valuemin", 0);
-      h.setAttribute("aria-valuemax", v.ending === "bounce" ? 100 : 100 - v[key === "brake" ? "speedup" : "brake"]);
+      h.setAttribute("aria-valuemax", v.ending === "bounce" ? maxRamps : maxRamps - v[key === "brake" ? "speedup" : "brake"]);
       h.setAttribute("aria-valuenow", v[key]);
       h.setAttribute("aria-valuetext", `${h.getAttribute("aria-label")}: ${seconds(s)}`);
     }
@@ -337,12 +370,12 @@ function createFeel(root, kind, onChange) {
   }
 
   // A handle to a percentage. With bounce there is no braking, so a long
-  // speeding up shortens the stored braking: both together stay within 100 %.
+  // speeding up shortens the stored braking: both together stay within maxRamps.
   function moveTo(key, percent) {
     const other = key === "speedup" ? "brake" : "speedup";
     const bounce = v.ending === "bounce";
-    const value = clamp(Math.round(percent / STEP) * STEP, 0, bounce ? 100 : 100 - v[other]);
-    change(bounce && value + v.brake > 100 ? { [key]: value, brake: 100 - value } : { [key]: value });
+    const value = clamp(Math.round(percent / STEP) * STEP, 0, bounce ? maxRamps : maxRamps - v[other]);
+    change(bounce && value + v.brake > maxRamps ? { [key]: value, brake: maxRamps - value } : { [key]: value });
   }
 
   let drag = null;
@@ -458,7 +491,7 @@ function draw(canvas, dials) {
 }
 
 function createTiles(root, kind, { onToggle, onPlay }) {
-  const MOVE_MS = kind === "choreographies" ? 9000 : 3500;
+  const MOVE_MS = kind === "choreographies" ? 14000 : 3500;
   let feel = { speedup: 10, brake: 10, ending: "smooth", size: 6 };
   let on = false, frame = 0, drawn = 0, epoch = performance.now();
 
@@ -492,14 +525,14 @@ function createTiles(root, kind, { onToggle, onPlay }) {
   root.replaceChildren(...tiles.map(t => t.box));
 
   function picture(tile, now) {
-    let minute = FIRST, x = kind === "choreographies" ? .38 : .5;    // the still picture: a figure, or halfway
+    let minute = FIRST, x = kind === "choreographies" ? .24 : .5;    // the still picture: a figure, or halfway
     if (!calm()) {
       const t = now - epoch;
       minute += Math.floor(t / (MOVE_MS + REST_MS));
       x = Math.min(1, t % (MOVE_MS + REST_MS) / MOVE_MS);
     } else if (tile.played) {
       x = (now - tile.played) / MOVE_MS;
-      if (x >= 1) { tile.played = 0; x = .38; }
+      if (x >= 1) { tile.played = 0; x = .24; }
     }
     draw(tile.canvas, angles(tile.name, feel, clockTime(minute), clockTime(minute + 1), clamp(x, 0, 1), MOVE_MS, HOLD_MS));
   }

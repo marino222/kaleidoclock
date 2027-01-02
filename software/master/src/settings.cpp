@@ -110,7 +110,8 @@ bool valid(const Transitions& t) {
 
 bool valid(const Choreographies& c) {
     return c.ticked != 0 && c.ticked < (1 << choreographies::COUNT) && c.durationS >= MIN_CHOREOGRAPHY_S &&
-           c.durationS <= MAX_CHOREOGRAPHY_S && c.holdS <= MAX_HOLD_S && valid(c.feel);
+           c.durationS <= MAX_CHOREOGRAPHY_S && c.holdS <= MAX_HOLD_S && valid(c.feel) &&
+           c.feel.speedUp + c.feel.brake <= ::choreographies::MAX_RAMPS_PCT;
 }
 
 bool valid(const Look& l) {

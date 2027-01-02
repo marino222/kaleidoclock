@@ -39,6 +39,14 @@ float easeInOut(float p) {   // cubic
     return p < 0.5f ? 4 * p * p * p : 1 - powf(-2 * p + 2, 3) / 2;
 }
 
+// As a stepper motor with the same acceleration for every way, CURVE_STEPPER.
+float stepper(float p, float way) {
+    const float share = sqrtf(fabsf(way) / 180);     // the time for this way, as a share of the one for 180
+    if (p >= share) return 1;
+    p /= share;
+    return p < 0.5f ? 2 * p * p : 1 - 2 * (1 - p) * (1 - p);
+}
+
 float bounce(float p) {      // reaches the target, bounces back three times, smaller each time
     const float n = 7.5625f, d = 2.75f;
     if (p < 1 / d)   { return n * p * p; }
@@ -71,17 +79,6 @@ constexpr float BOUNCE1_MS   = 450;      // the next ones take half the time eac
 constexpr float MAX_SHARE    = 0.45f;    // of a short movement
 constexpr float MAX_SIZE     = 0.25f;    // of a short way
 
-// How long the ending takes after the way itself.
-float endingMs(const mailbox::Feel& f, float durationMs) {
-    if (f.ending == mailbox::ENDING_SMOOTH) return 0;
-    return fminf(f.ending == mailbox::ENDING_SWING ? SWING_MS : BOUNCE_MS, durationMs * MAX_SHARE);
-}
-
-// How far it goes, for a hand that turns `way` degrees.
-float endingSize(const mailbox::Feel& f, float way) {
-    return f.ending == mailbox::ENDING_SMOOTH ? 0 : fminf(f.sizeDeg, fabsf(way) * MAX_SIZE);
-}
-
 // The distance to the target, + = too far, at x (0..1) of the ending. Size 1.
 float endingAt(mailbox::Ending ending, float x) {
     if (x >= 1) return 0;
@@ -100,7 +97,7 @@ float curve(mailbox::Curve c, float p) {
         case mailbox::CURVE_EASE_IN_OUT: return easeInOut(p);
         case mailbox::CURVE_BOUNCE:      return bounce(p);
         default:                         return p;   // linear, and curves this build does not know.
-                                                     // CURVE_FEEL: withFeel()
+                                                     // CURVE_FEEL: withFeel(), CURVE_STEPPER: stepper()
     }
 }
 
@@ -109,10 +106,14 @@ float wrap(float deg) {
     return deg < 0 ? deg + 360.0f : deg;
 }
 
+constexpr float THERE = 0.05f;
+
 // Degrees from `from` to `to` for a TO_ANGLE segment, signed (+ = clockwise).
 float travelFor(const Segment& s, float from) {
-    const float cw   = wrap(s.value - from);    // clockwise distance, 0..360
-    const float ccw  = cw > 0 ? cw - 360 : 0;   // counterclockwise, -360..0
+    // A hand that is there has no way left: not a whole turn because of a rounding error.
+    const float gap  = wrap(s.value - from);
+    const float cw   = gap > 360 - THERE ? gap - 360 : gap;   // clockwise distance, 0..360
+    const float ccw  = gap > THERE ? gap - 360 : gap;         // counterclockwise, -360..0
     const float turn = 360.0f * s.extraTurns;
     switch (s.direction) {
         case mailbox::DIRECTION_CW:  return cw + turn;
@@ -127,9 +128,10 @@ float shortest(float deg) {
     return deg > 180 ? deg - 360 : deg;
 }
 
-// CURVE_FEEL: the share of the way after p of the time for it, without the ending.
-float feelWay(const mailbox::Feel& f, float p) {
-    return upAndDown(p, f.speedUp / 100.0f, f.ending == mailbox::ENDING_BOUNCE ? 0 : f.brake / 100.0f);
+// CURVE_FEEL: the share of the way after p of wayMs, without the ending.
+float feelWay(const mailbox::Feel& f, float p, float wayMs) {
+    const float percent = (motion->feelMs > 0 ? motion->feelMs / wayMs : 1) / 100;
+    return upAndDown(p, f.speedUp * percent, f.ending == mailbox::ENDING_BOUNCE ? 0 : f.brake * percent);
 }
 
 constexpr float JOIN_TIME = 0.35f;   // LINE_UP: share of the time to join the line, and to leave it
@@ -137,12 +139,12 @@ constexpr float JOIN_TIME = 0.35f;   // LINE_UP: share of the time to join the l
 // Where a hand of a LINE_UP segment is at p, on its way from `from` to `to`. The
 // line turns all the time. The hand closes its distance to it, stays on it for a
 // while, and leaves it towards its target. So nothing stops in between.
-float lineUp(const Segment& s, float line, float from, float to, float p) {
+float lineUp(const Segment& s, float line, float from, float to, float p, float wayMs) {
     const float turn = 360.0f * s.extraTurns * (s.direction == mailbox::DIRECTION_CCW ? -1 : 1);
     float beside = 0;                // the hand's distance to the line
     if (p < JOIN_TIME)     beside = shortest(from - line) * (1 - easeInOut(p / JOIN_TIME));
     if (p > 1 - JOIN_TIME) beside = shortest(to - line) * easeInOut((p - 1 + JOIN_TIME) / JOIN_TIME);
-    return line + turn * feelWay(motion->feel, p) + beside;
+    return line + turn * feelWay(motion->feel, p, wayMs) + beside;
 }
 
 // Where a hand is at `time` (0..1) of a segment with CURVE_FEEL: first the way,
@@ -161,8 +163,8 @@ float withFeel(const Hand& h, const Segment& s, float line, float time) {
 
     const float beyond = f.ending == mailbox::ENDING_SWING ? size : 0;
     const float p      = ms / wayMs;
-    if (lines) return lineUp(s, line, h.fromAngle, s.value + beyond, p);
-    return h.fromAngle + (h.travel + beyond) * feelWay(f, p);
+    if (lines) return lineUp(s, line, h.fromAngle, s.value + beyond, p, wayMs);
+    return h.fromAngle + (h.travel + beyond) * feelWay(f, p, wayMs);
 }
 
 // The segments count in ms (millis()), the hands move in µs. Both from esp_timer.
@@ -216,7 +218,7 @@ void stepHand(Hand& h, const mailbox::HandMotion& hm, float line, int64_t nowUs,
 
     const Segment& s = hm.segments[active];
     const float    time = progress(s.startMs + h.delayMs, s.durationMs, nowUs);
-    const float    p    = curve(s.curve, time);
+    const float    p    = s.curve == mailbox::CURVE_STEPPER ? stepper(time, h.travel) : curve(s.curve, time);
     if (s.curve == mailbox::CURVE_FEEL && s.kind != mailbox::SEGMENT_AT_SPEED) {
         h.speed = 0;
         h.angle = wrap(withFeel(h, s, line, time));
@@ -250,6 +252,15 @@ protocol::ClockNodeData nodeData(uint8_t i) {
 }
 
 }  // namespace
+
+float endingMs(const mailbox::Feel& f, float durationMs) {
+    if (f.ending == mailbox::ENDING_SMOOTH) return 0;
+    return fminf(f.ending == mailbox::ENDING_SWING ? SWING_MS : BOUNCE_MS, durationMs * MAX_SHARE);
+}
+
+float endingSize(const mailbox::Feel& f, float way) {
+    return f.ending == mailbox::ENDING_SMOOTH ? 0 : fminf(f.sizeDeg, fabsf(way) * MAX_SIZE);
+}
 
 void begin() {
     memset(hands, 0, sizeof(hands));

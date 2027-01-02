@@ -218,6 +218,7 @@ transitions::Target targetAt(uint8_t hour, uint8_t minute, mailbox::GridPos pos)
     t.deg[2]  = third ? d.deg3 : d.deg1;
     t.level12 = closed && d.unused ? 0 : 255;
     t.level3  = third ? 255 : 0;
+    t.swapped = d.swapped;
     return t;
 }
 
@@ -235,6 +236,17 @@ void buildTime(uint8_t hour, uint8_t minute, Way way, uint32_t ms, bool brake) {
     memset(&motion, 0, sizeof(motion));
     motion.feel = way.isChoreography ? settings::choreographies().feel : settings::transitions().feel;
     memcpy(motion.lineDeg, transitions::LINE_DEG, sizeof(motion.lineDeg));
+
+    choreographies::Course course{};
+    if (way.isChoreography) {        // one speed for all hands: the longest way decides it
+        float longest = 0;
+        forEachPosition([&](uint8_t x, uint8_t y, mailbox::HandMotion*) {
+            longest = fmaxf(longest, choreographies::longestWay(choreography, {x, y}, gridWidth, gridHeight,
+                                                                targetAt(hour, minute, {x, y}), motion.feel));
+        });
+        course        = choreographies::course(longest, ms, settings::choreographies().holdS * 1000, motion.feel);
+        motion.feelMs = course.feelMs;
+    }
     forEachPosition([&](uint8_t x, uint8_t y, mailbox::HandMotion* hands) {
         const uint8_t       i      = y * gridWidth + x;
         transitions::Target target = targetAt(hour, minute, {x, y});
@@ -248,7 +260,7 @@ void buildTime(uint8_t hour, uint8_t minute, Way way, uint32_t ms, bool brake) {
         }
         if (way.isChoreography) {
             const choreographies::Plan plan = choreographies::plan(choreography, {x, y}, gridWidth, gridHeight, target,
-                                                                   start, ms, settings::choreographies().holdS * 1000);
+                                                                   motion.feel, course, start);
             for (uint8_t k = 0; k < mailbox::HANDS; k++) memcpy(&hands[k].segments[first], plan.segments[k], sizeof(plan.segments[k]));
             motion.fades[i] = plan.fade;
         } else {

@@ -41,6 +41,7 @@ struct Target {
     float   deg[mailbox::HANDS];   // hand 3 unused: as hand 1, so it lies hidden under it
     uint8_t level12, level3;       // as in mailbox::Fade
     bool    same;                  // it already looks like this
+    bool    swapped;               // digits::Dial::swapped. Only for the choreographies
 };
 
 // During a movement every dial has two hands. The third one of the old digit

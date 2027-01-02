@@ -15,6 +15,12 @@
 
 namespace clock_animator {
 
+// The ending of a movement with CURVE_FEEL: how long it takes after the way
+// itself, and how far it goes for a hand that turns `way` degrees. Pure
+// functions, also for choreographies (core 0).
+float endingMs(const mailbox::Feel& feel, float durationMs);
+float endingSize(const mailbox::Feel& feel, float way);
+
 // All hands at 0 degrees, standing still. Called once before the first frame.
 void begin();
 

@@ -31,7 +31,7 @@ float apart(uint16_t a, uint16_t b) {
 // What the dial shows at hour:minute in the closed style, as in clock_engine.
 transitions::Target target(uint8_t hour, uint8_t minute, uint8_t x, uint8_t y) {
     const digits::Dial d = digits::at(hour, minute, x, y);
-    return {{float(d.deg1), float(d.deg2), float(d.hasThird ? d.deg3 : d.deg1)}, uint8_t(d.unused ? 0 : 255), uint8_t(d.hasThird ? 255 : 0), false};
+    return {{float(d.deg1), float(d.deg2), float(d.hasThird ? d.deg3 : d.deg1)}, uint8_t(d.unused ? 0 : 255), uint8_t(d.hasThird ? 255 : 0), false, d.swapped};
 }
 
 constexpr uint32_t HOLD = 1000;
@@ -42,6 +42,18 @@ void show(uint8_t hour, uint8_t minute, int way, uint32_t startMs, uint32_t ms, 
     memset(&motion, 0, sizeof(motion));
     motion.feel = feel;
     memcpy(motion.lineDeg, transitions::LINE_DEG, sizeof(motion.lineDeg));
+    choreographies::Course course{};
+    if (way >= 100) {
+        if (feel.speedUp + feel.brake > choreographies::MAX_RAMPS_PCT) { feel.speedUp /= 2; feel.brake /= 2; }
+        motion.feel = feel;
+        float longest = 0;
+        for (uint8_t i = 0; i < W * H; i++) {
+            const mailbox::GridPos pos = {uint8_t(i % W), uint8_t(i / W)};
+            longest = fmaxf(longest, choreographies::longestWay(choreographies::Choreography(way - 100), pos, W, H, target(hour, minute, pos.x, pos.y), feel));
+        }
+        course = choreographies::course(longest, ms, HOLD, feel);
+        motion.feelMs = course.feelMs;
+    }
     for (uint8_t y = 0; y < H; y++) {
         for (uint8_t x = 0; x < W; x++) {
             transitions::Target to = target(hour, minute, x, y);
@@ -49,7 +61,7 @@ void show(uint8_t hour, uint8_t minute, int way, uint32_t startMs, uint32_t ms, 
             to.same = memcmp(to.deg, before.deg, sizeof(to.deg)) == 0 && to.level12 == before.level12 && to.level3 == before.level3;
             const uint8_t i = y * W + x;
             if (way >= 100) {
-                const auto p = choreographies::plan(choreographies::Choreography(way - 100), {x, y}, W, H, to, startMs, ms, HOLD);
+                const auto p = choreographies::plan(choreographies::Choreography(way - 100), {x, y}, W, H, to, feel, course, startMs);
                 for (uint8_t k = 0; k < 3; k++) memcpy(motion.hands[i][k].segments, p.segments[k], sizeof(p.segments[k]));
                 motion.fades[i] = p.fade;
                 continue;
@@ -97,7 +109,7 @@ void test_all_arrive_without_a_jump() {
                 before = shown;
             }
             // Degrees per frame: at most 720 in 4.8 s, twice as fast at the top. The
-            // choreographies turn in 4.5 of the 8 s here. In the clock they have 12 at least.
+            // choreographies turn in 5.4 of the 8 s here. In the clock they have 12 at least.
             TEST_ASSERT_LESS_THAN_FLOAT(t < 100 ? 8 : 14, fastest);
             at(END);
             for (uint8_t i = 0; i < W * H; i++) {
@@ -162,19 +174,48 @@ void test_two_hands_while_moving() {
     for (int t = 1; t < 100 + choreographies::COUNT; t++) {
         if (t == transitions::COUNT) t = 100;
         begin(t, FEELS[0]);
-        for (uint32_t ms = START + MS * 2 / 10; ms <= START + MS * 5 / 10; ms += 100) {
+        uint32_t last = 0;
+        for (uint32_t ms = START + MS * 2 / 10; ms <= END; ms += 50) {
             at(ms);
             for (uint8_t i = 0; i < W * H; i++) {
-                const bool waiting = ms < START + MS * 48 / 100 && (t == transitions::LEFT_TO_RIGHT || t == transitions::FROM_CENTRE);
-                if (waiting) continue;                  // this dial may not have started yet
+                const mailbox::Fade& f = motion.fades[i];
+                last = fmaxf(last, f.startMs + f.durationMs);
+                if (ms < f.openStartMs + f.openMs || ms > f.startMs) continue;
                 TEST_ASSERT_EQUAL(0, shown.nodes[i].level3);
                 TEST_ASSERT_EQUAL(255, shown.nodes[i].level12);
             }
         }
-        if (t == transitions::LEFT_TO_RIGHT || t == transitions::FROM_CENTRE) continue;
-        const bool early = t == 100 + choreographies::WAVES || t == 100 + choreographies::CIRCLE || t == 100 + choreographies::SPIRAL;
-        at(START + MS * (early ? 70 : 87) / 100);
-        for (uint8_t i = 0; i < W * H; i++) TEST_ASSERT_EQUAL(0, shown.nodes[i].level3);
+        TEST_ASSERT_UINT32_WITHIN(5, END, last);      // the last dial arrives exactly at the end
+    }
+}
+
+// What makes the choreographies: both hands of a dial turn equally fast, until the
+// one with the shorter way brakes. So their angle stays as in the figure, or they
+// mirror each other.
+void test_hands_in_step() {
+    const mailbox::Feel feels[] = {{15, 15, mailbox::ENDING_SMOOTH, 10}, {25, 0, mailbox::ENDING_BOUNCE, 12}, {20, 30, mailbox::ENDING_SWING, 6}};
+    for (const mailbox::Feel& feel : feels) {
+        for (uint8_t c = 0; c < choreographies::COUNT; c++) {
+            begin(100 + c, feel);
+            const bool together = c == choreographies::WAVES || c == choreographies::SPIRAL;
+            uint32_t compared = 0;
+            for (uint32_t ms = START; ms <= END; ms += 16) {
+                at(ms);
+                for (uint8_t i = 0; i < W * H; i++) {
+                    const mailbox::Segment &a = motion.hands[i][0].segments[1], &b = motion.hands[i][1].segments[1];
+                    TEST_ASSERT_EQUAL_UINT32(a.startMs, b.startMs);
+                    const uint32_t shorter = a.durationMs < b.durationMs ? a.durationMs : b.durationMs;
+                    const uint32_t ending  = feel.ending == mailbox::ENDING_SMOOTH ? 0 : 900;
+                    if (ms < a.startMs || ms > a.startMs + shorter - ending - motion.feelMs * feel.brake / 100) continue;
+                    const mailbox::Segment &fa = motion.hands[i][0].segments[0], &fb = motion.hands[i][1].segments[0];
+                    const float ta = shown.nodes[i].angle1DeciDeg / 10.0f - fa.value, tb = shown.nodes[i].angle2DeciDeg / 10.0f - fb.value;
+                    const float off = fabsf(remainderf(together ? ta - tb : ta + tb, 360));
+                    TEST_ASSERT_LESS_THAN_FLOAT(0.4f, off);   // tenths, and whole ms at 130 degrees per second
+                    compared++;
+                }
+            }
+            TEST_ASSERT_GREATER_THAN_UINT32(1000, compared);
+        }
     }
 }
 
@@ -199,14 +240,15 @@ void test_direct_leaves_the_same_alone() {
 void test_figures() {
     for (uint8_t c = 0; c < choreographies::COUNT; c++) {
         begin(100 + c, FEELS[0]);
-        const uint32_t go = uint32_t((MS - HOLD) * 0.35f);
+        const uint32_t go = uint32_t((MS - HOLD) * 0.22f);
         for (uint32_t ms = START + go + 20; ms < START + go + HOLD; ms += 90) {
             at(ms);
             for (uint8_t i = 0; i < W * H; i++) {
                 float deg[2];
+                const bool swapped = target(12, 40, i % W, i / W).swapped;
                 choreographies::figure(choreographies::Choreography(c), {uint8_t(i % W), uint8_t(i / W)}, W, H, deg);
-                TEST_ASSERT_LESS_THAN_FLOAT(0.2f, apart(shown.nodes[i].angle1DeciDeg, deg[0] * 10));
-                TEST_ASSERT_LESS_THAN_FLOAT(0.2f, apart(shown.nodes[i].angle2DeciDeg, deg[1] * 10));
+                TEST_ASSERT_LESS_THAN_FLOAT(0.2f, apart(shown.nodes[i].angle1DeciDeg, deg[swapped] * 10));
+                TEST_ASSERT_LESS_THAN_FLOAT(0.2f, apart(shown.nodes[i].angle2DeciDeg, deg[!swapped] * 10));
             }
         }
     }
@@ -328,6 +370,7 @@ int main() {
     RUN_TEST(test_line_up);
     RUN_TEST(test_waves);
     RUN_TEST(test_two_hands_while_moving);
+    RUN_TEST(test_hands_in_step);
     RUN_TEST(test_direct_leaves_the_same_alone);
     RUN_TEST(test_figures);
     RUN_TEST(test_figures_on_every_size);
