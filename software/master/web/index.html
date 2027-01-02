@@ -39,7 +39,8 @@
            box-shadow: 0 1.6rem 2.6rem -1.2rem var(--floor), 0 .2rem .5rem var(--floor); view-transition-name: clock; }
   #clock:focus-visible { outline-offset: 6px; border-radius: clamp(.8rem, 3.5vw, 1.8rem); }
   #live { display: block; width: 100%; aspect-ratio: var(--w, 8) / var(--h, 3); transition: opacity .3s; }
-  #live.old { opacity: .35; }
+  #live.old { opacity: .35;      /* no live view yet: empty dials */
+    background: radial-gradient(circle closest-side, #000 95%, transparent 97%) 0 0 / calc(100% / var(--w, 8)) calc(100% / var(--h, 3)); }
 
   /* The options. A thin line leads from each one to the clock */
   .option { position: relative; align-self: end; min-width: 0; margin-left: 9%; padding: .5rem 0 3rem .9rem; }
