@@ -45,11 +45,12 @@ char     message[MAX_MESSAGE];
 // Sending has to wait while the radio can't: unsent messages would pile up in
 // the heap. During a search for networks that left only 1.7 KB on the classic
 // ESP32. The reserve covers bad reception too. Not ESP.getFreeHeap(): on the
-// classic ESP32 that counts memory the network can't use.
+// classic ESP32 that counts memory the network can't use. Without PSRAM: the
+// network needs internal memory.
 constexpr uint32_t HEAP_RESERVE = 16 * 1024;
 
 bool mustPause() {
-    return WiFi.scanComplete() == WIFI_SCAN_RUNNING || heap_caps_get_free_size(MALLOC_CAP_8BIT) < HEAP_RESERVE;
+    return WiFi.scanComplete() == WIFI_SCAN_RUNNING || heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < HEAP_RESERVE;
 }
 
 // Hands over as much as fits into the send buffer of the connection, without

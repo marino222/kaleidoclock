@@ -352,7 +352,7 @@ One line per command, one reply line. Every setting is stored in NVS at once. Th
 
 | Env | Board |
 | --- | --- |
-| `esp32s3` | ESP32-S3 devkit |
+| `esp32s3` | ESP32-S3 devkit with the module N16R8 (16 MB flash, 8 MB PSRAM) |
 | `esp32dev` | Classic ESP32 dev board |
 | `native` | Unit tests on the PC |
 

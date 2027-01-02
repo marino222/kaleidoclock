@@ -508,8 +508,8 @@ void cmdInfo() {
                   n.brightnessPct, n.calm, n.on ? "on" : "off");
     printWifi();
     printTime();
-    Serial.printf(" | signal %d dBm, channel %d, sends with %.1f dBm | free %u B\n", int(WiFi.RSSI()), int(WiFi.channel()), WiFi.getTxPower() / 4.0,
-                  unsigned(heap_caps_get_free_size(MALLOC_CAP_8BIT)));
+    Serial.printf(" | signal %d dBm, channel %d, sends with %.1f dBm | free %u B, PSRAM %u B\n", int(WiFi.RSSI()), int(WiFi.channel()), WiFi.getTxPower() / 4.0,
+                  unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)), unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
 }
 
 void runLine(char* text) {

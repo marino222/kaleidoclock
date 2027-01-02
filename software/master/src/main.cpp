@@ -6,6 +6,7 @@
 //   core 1  Arduino loop(): one frame every 16.7 ms, mailbox -> RS485 and ADDR.
 //           During a slave update: update_tx instead of the frames
 #include <Arduino.h>
+#include <esp_heap_caps.h>
 #include <esp_timer.h>
 #include "addr_tx.h"
 #include "bus_tx.h"
@@ -30,7 +31,8 @@ constexpr uint32_t FRAME_US = 16667;   // 60 Hz
 
 // Core 1's state. Not on the loop task's stack: together far too big.
 // The copy of the mailbox (41 KB) is on the heap: with Wi-Fi, the classic ESP32
-// has no room for it as a static. Reserved in setup(), never freed.
+// has no room for it as a static. Reserved in setup(), never freed. Not in PSRAM,
+// which is slow: core 1 reads it in every frame.
 mailbox::State*             frame = nullptr;
 grid_map::Map               gridMap;   // rebuilt when the settings change
 protocol::GlobalClockUpdate update;
@@ -56,7 +58,7 @@ void controlTask(void*) {
 
 // setup() and loop() run on core 1 (the Arduino loop task).
 void setup() {
-    frame = static_cast<mailbox::State*>(calloc(1, sizeof(mailbox::State)));
+    frame = static_cast<mailbox::State*>(heap_caps_calloc(1, sizeof(mailbox::State), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     if (frame == nullptr) abort();   // nothing works without it. Reboots
     mailbox::init();
     settings::begin();       // loads NVS, writes the mailbox

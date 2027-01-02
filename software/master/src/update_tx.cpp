@@ -1,8 +1,8 @@
 #include "update_tx.h"
 
 #include <Arduino.h>
+#include <esp_heap_caps.h>
 #include <atomic>
-#include <stdlib.h>
 #include <string.h>
 #include "bus_tx.h"
 #include "protocol.h"
@@ -104,7 +104,8 @@ Result prepare(uint32_t size) {
 
     const size_t count = (size + BLOCK_SIZE - 1) / BLOCK_SIZE;
     for (size_t i = 0; i < count; i++) {
-        blocks[i] = static_cast<uint8_t*>(malloc(BLOCK_SIZE));
+        // PSRAM first. malloc() would fill the internal memory, which Wi-Fi needs.
+        blocks[i] = static_cast<uint8_t*>(heap_caps_malloc_prefer(BLOCK_SIZE, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_8BIT));
         if (blocks[i] == nullptr) {
             freeBlocks();
             return ERR_MEMORY;
